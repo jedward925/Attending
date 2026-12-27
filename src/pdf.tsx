@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import * as pdfjs from 'pdfjs-dist'
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-import { ExternalLink, Minus, Plus } from 'lucide-react'
+import { ExternalLink, Maximize2, Minimize2, Minus, Plus } from 'lucide-react'
 import type { FileRow } from '../core/types.ts'
 import { api, attempt, native } from './api.ts'
-import { plural } from './ui.tsx'
 
 pdfjs.GlobalWorkerOptions.workerSrc = worker
 const open = (stored: string) => pdfjs.getDocument({ url: '/files/' + stored, cMapUrl: '/pdf/cmaps/', cMapPacked: true, standardFontDataUrl: '/pdf/standard_fonts/', wasmUrl: '/pdf/wasm/' })
@@ -38,7 +37,8 @@ export function PdfView({ file, spot, onQuote, onDraft }: { file: FileRow; spot?
   const box = useRef<HTMLDivElement>(null)
   const [doc, setDoc] = useState<pdfjs.PDFDocumentProxy | null>(null)
   const [error, setError] = useState('')
-  const [zoom, setZoom] = useState(1)
+  const [zooms, setZooms] = useState({ pane: 1, full: 1 }), [full, setFull] = useState(false), [at, setAt] = useState(1)
+  const place = useRef({ page: 1, part: 0 }), mode = full ? 'full' : 'pane', zoom = zooms[mode], setZoom = (by: number) => setZooms(z => ({ ...z, [mode]: Math.max(0.5, Math.min(3, z[mode] + by)) }))
   const [width, setWidth] = useState(0)
   const [pick, setPick] = useState<{ x: number; y: number; text: string; page: number } | null>(null)
   useEffect(() => {
@@ -49,6 +49,25 @@ export function PdfView({ file, spot, onQuote, onDraft }: { file: FileRow; spot?
   }, [file.stored])
   useEffect(() => { const ro = new ResizeObserver(() => setWidth(box.current?.clientWidth ?? 0)); ro.observe(box.current!); return () => ro.disconnect() }, [])
   useEffect(() => { if (doc && width && spot) bring(box.current?.querySelector<HTMLElement>(`[data-page="${spot.page}"]`), false) }, [doc, !!width, spot])
+  const wide = (full ? Math.min(1000, width - 32) : width - 32) * zoom
+  const mark = () => {
+    const b = box.current!, top = b.getBoundingClientRect().top + 8, el = [...b.querySelectorAll<HTMLElement>('[data-page]')].find(e => e.getBoundingClientRect().bottom > top)
+    if (!el) return
+    const q = el.getBoundingClientRect()
+    place.current = { page: +el.dataset.page!, part: (top - q.top) / q.height }; setAt(b.scrollTop > 0 && b.scrollTop + b.clientHeight >= b.scrollHeight - 2 ? doc!.numPages : place.current.page)
+  }
+  useLayoutEffect(() => {
+    const b = box.current!, el = b.querySelector<HTMLElement>(`[data-page="${place.current.page}"]`)
+    if (el) { const q = el.getBoundingClientRect(); b.scrollTop += q.top + place.current.part * q.height - b.getBoundingClientRect().top - 8 }
+    setPick(null)
+  }, [wide])
+  useEffect(() => {
+    if (!full) return
+    box.current?.focus({ preventScroll: true })
+    const f = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('dialog[open]')) { e.preventDefault(); setFull(false) } }
+    addEventListener('keydown', f)
+    return () => removeEventListener('keydown', f)
+  }, [full])
   const up = () => setTimeout(() => {
     const s = getSelection(), text = s?.toString().replace(/\s+/g, ' ').trim() ?? ''
     const el = s?.anchorNode?.parentElement?.closest<HTMLElement>('[data-page]')
@@ -57,13 +76,14 @@ export function PdfView({ file, spot, onQuote, onDraft }: { file: FileRow; spot?
     setPick({ x: Math.min(b.width - 230, Math.max(8, r.left - b.left)), y: r.bottom - b.top + box.current.scrollTop + 6, text, page: +el.dataset.page! })
   })
   return (
-    <section className="pdf" aria-label={file.name}>
-      <div className="bar"><span className="grow clip">{file.name}</span>{doc && <span className="quiet">{plural(doc.numPages, 'page')}</span>}
-        <button className="tool" aria-label="Zoom out" onClick={() => setZoom(z => Math.max(0.5, z - 0.15))}><Minus size={15} /></button><button className="tool" aria-label="Zoom in" onClick={() => setZoom(z => Math.min(3, z + 0.15))}><Plus size={15} /></button>
+    <section className={'pdf' + (full ? ' full' : '')} aria-label={file.name}>
+      <div className="bar"><span className="grow clip">{file.name}</span>{doc && <span className="quiet">{at} of {doc.numPages}</span>}
+        <button className="tool" aria-label="Zoom out" onClick={() => setZoom(-0.15)}><Minus size={15} /></button><button className="tool" aria-label="Zoom in" onClick={() => setZoom(0.15)}><Plus size={15} /></button>
+        <button onClick={() => setFull(!full)} title={full ? 'Exit full window (Esc)' : 'Read in full window'}>{full ? <Minimize2 size={14} /> : <Maximize2 size={14} />}{full ? 'Exit full window' : 'Full window'}</button>
         <button className="tool" aria-label="Open in Preview" title="Open in Preview" onClick={() => attempt(native.openFile(file.id))}><ExternalLink size={15} /></button></div>
-      <div className="pages" ref={box} onMouseUp={up}>
+      <div className="pages" ref={box} tabIndex={-1} onScroll={mark} onMouseUp={up}>
         {error && <p className="empty">{error}</p>}
-        {doc && width > 0 && Array.from({ length: doc.numPages }, (_, i) => <Page key={i} doc={doc} n={i + 1} width={(width - 32) * zoom} spot={spot && (spot.page === i + 1 || spot.page === i) ? spot : null} />)}
+        {doc && width > 0 && Array.from({ length: doc.numPages }, (_, i) => <Page key={i} doc={doc} n={i + 1} width={wide} spot={spot && (spot.page === i + 1 || spot.page === i) ? spot : null} />)}
         {pick && <button className="primary float" style={{ left: pick.x, top: pick.y }} onMouseDown={e => e.preventDefault()} onClick={() => { onQuote(pick.text, pick.page); setPick(null) }}>Make card</button>}
         {pick && <button className="float" style={{ left: pick.x + 98, top: pick.y }} onMouseDown={e => e.preventDefault()} onClick={() => { onDraft(pick.text); setPick(null) }}>Draft cards</button>}
       </div>

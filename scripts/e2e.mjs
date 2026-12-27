@@ -208,6 +208,18 @@ try {
     await p.keyboard.press('x'); await p.getByRole('heading', { name: 'No drafts waiting' }).waitFor()
     assert.equal((await call('browse', `item:${id}`)).value.total, 1)
   })
+  await step('a PDF opens in the full window and goes back to the same place', async () => {
+    await p.evaluate(() => { location.hash = '#/library' }); await p.locator('.head input[type=file]').setInputFiles(casePath); await p.locator('.textLayer span').first().waitFor()
+    const place = () => p.evaluate(() => { const b = document.querySelector('.pages').getBoundingClientRect(), e = document.querySelector('[data-page="2"]').getBoundingClientRect(); return (b.top - e.top) / e.height }), size = () => p.evaluate(() => { const r = document.querySelector('.pdf').getBoundingClientRect(); return [r.left, r.top, r.width === innerWidth, r.height === innerHeight] })
+    await p.evaluate(() => { const b = document.querySelector('.pages'), e = document.querySelector('[data-page="2"]'); b.scrollTop += e.getBoundingClientRect().top - b.getBoundingClientRect().top + e.clientHeight * 0.3 }); await p.waitForTimeout(150)
+    const was = await place(); await btn('Full window').click(); await p.waitForTimeout(300)
+    assert.deepEqual(await size(), [0, 0, true, true]); assert.ok(Math.abs(await place() - was) < 0.03, `${was} ${await place()}`); await p.getByText('2 of ').waitFor(); await p.locator('[data-page="2"] .textLayer span').first().waitFor(); await shot('49-full-window')
+    await btn('Zoom in').click(); await p.waitForTimeout(200); assert.ok(Math.abs(await place() - was) < 0.03, `zoom ${was} ${await place()}`)
+    await p.locator('[data-page="2"] .textLayer span').first().evaluate(el => { const r = document.createRange(); r.selectNodeContents(el); getSelection().removeAllRanges(); getSelection().addRange(r); el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })) })
+    await p.locator('.float.primary').click(); await p.getByText('case.pdf, page 2').waitFor(); await p.keyboard.press('Escape'); await p.getByRole('dialog').waitFor({ state: 'detached' }); assert.equal((await size())[2], true)
+    const now = await place(); await p.keyboard.press('Escape'); await btn('Full window').waitFor(); await p.waitForTimeout(200); assert.ok(Math.abs(await place() - now) < 0.03, `back ${now} ${await place()}`); assert.equal((await size())[2], false)
+    await p.evaluate(() => { const b = document.querySelector('.pages'); b.scrollTop = 0 }); await btn('Move to trash').click()
+  })
   await step('a case fills in from its PDF and points back to the page', async () => {
     const note = (await call('createItem', 'note', { title: 'Septic arthritis', sections: [{ key: 'notes', label: 'Notes', html: '<p>Synovial fluid white cells above 50,000 suggest septic arthritis. Drainage and antibiotics for a swollen knee.</p>' }] })).value
     for (const t of ['Asthma', 'Migraine', 'Hypothyroidism', 'Psoriasis', 'Glaucoma', 'Hepatitis']) await call('createItem', 'note', { title: t, sections: [{ key: 'notes', label: 'Notes', html: `<p>${t} is seen in the clinic.</p>` }] })
