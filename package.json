@@ -3,7 +3,7 @@
   "productName": "Attending",
   "version": "0.1.0",
   "private": true,
-  "description": "A free, offline study app for medicine: library, spaced repetition and organ-system organization.",
+  "description": "A free, private place to learn medicine on your Mac",
   "author": "jedward925",
   "main": "dist/main.cjs",
   "scripts": {
@@ -11,7 +11,7 @@
     "start": "npm run build && electron .",
     "test": "vitest run",
     "e2e": "node scripts/e2e.mjs core & node scripts/e2e.mjs ai & wait",
-    "package": "npm run build && electron-builder --mac dir"
+    "package": "npm run build && electron-builder --mac dir --arm64 --publish never"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",
@@ -22,6 +22,7 @@
     "@tiptap/pm": "^3.35.3",
     "@tiptap/react": "^3.35.3",
     "@tiptap/starter-kit": "^3.35.3",
+    "d3-force": "^3.0.1",
     "dompurify": "^3.5.2",
     "lucide-react": "^1.96.0",
     "marked": "^18.4.4",
@@ -32,6 +33,7 @@
     "ts-fsrs": "^6.0.1"
   },
   "devDependencies": {
+    "@types/d3-force": "^3.0.10",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
@@ -44,5 +46,30 @@
     "vite": "^8.4.6",
     "vitest": "^5.1.2"
   },
-  "type": "module"
+  "type": "module",
+  "build": {
+    "appId": "io.github.jedward925.attending",
+    "productName": "Attending",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "package.json",
+      "!node_modules/**"
+    ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "onlyLoadAppFromAsar": true
+    },
+    "mac": {
+      "target": "dir",
+      "icon": "build/icon.png",
+      "category": "public.app-category.medical",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "minimumSystemVersion": "14.0"
+    }
+  }
 }

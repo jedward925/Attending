@@ -23,7 +23,7 @@ const pdfPath = join(dir, 'sample.pdf')
 writeFileSync(pdfPath, pdf(['Loop diuretics relieve congestion in acute heart failure.', 'Check potassium and creatinine every day.']))
 
 const fake = await start()
-const app = await _electron.launch({ executablePath: electron, args: ['.'], env: { ...process.env, ATTENDING_HIDDEN: '1', ATTENDING_DIR: dir } })
+const app = await _electron.launch({ executablePath: process.env.E2E_APP ?? electron, args: process.env.E2E_APP ? [] : ['.'], env: { ...process.env, ATTENDING_HIDDEN: '1', ATTENDING_PUBMED: fake.url, ATTENDING_DIR: dir } })
 const errors = []
 try {
   const p = await app.firstWindow()
@@ -189,6 +189,26 @@ try {
     await btn('End practice').click(); await p.getByRole('heading', { name: '1 of 2 right' }).waitFor(); await shot('31-summary')
     await btn('Review drafts').click(); await p.getByText('Draft 1 of 1').waitFor(); await btn('Cards').first().click()
     await p.locator('.rail').getByRole('button', { name: 'Practice' }).click(); await p.getByText('1 of 2 right').waitFor(); await shot('32-progress')
+  })
+  await step('learn a topic with PubMed and keep it', async () => {
+    await p.locator('.rail').getByRole('button', { name: 'Learn' }).click(); await shot('40-learn')
+    await p.getByLabel('What do you want to learn?').fill('Heart failure congestion'); await p.keyboard.press('Enter')
+    await p.locator('.passages').waitFor(); await p.locator('.passages summary', { hasText: 'High-dose' }).click(); await p.locator('.passages details[open]').getByRole('button', { name: 'Add to library' }).click(); await p.getByText('Article saved to your library').waitFor(); await shot('41-lesson')
+    await btn('Save to library').click(); await p.locator('.ProseMirror a', { hasText: 'Sample trial' }).waitFor()
+  })
+  await step('find an article and read it offline', async () => {
+    await p.locator('.rail').getByRole('button', { name: 'Library' }).click(); await btn('Find articles').click()
+    await p.getByLabel('Search PubMed').fill('diuretics'); await p.keyboard.press('Enter')
+    await p.locator('.papers summary', { hasText: 'High-dose' }).click(); await shot('42-papers')
+    await p.locator('.papers details[open]').getByRole('button', { name: 'Add to library' }).click(); await p.getByText(/Already in your library|full text/).first().waitFor()
+    await p.locator('.papers details[open]').getByRole('button', { name: 'Open in library' }).click(); await p.getByText('We gave diuretics').waitFor()
+  })
+  await step('second brain: web and pages', async () => {
+    await p.locator('.rail').getByRole('button', { name: 'Second brain' }).click(); await p.locator('.webstage canvas').waitFor(); await p.waitForTimeout(400); await shot('43-web')
+    await p.getByLabel('Find in the web').fill('sample trial'); await p.locator('.webside').getByRole('button', { name: /Sample trial/ }).first().click()
+    await p.locator('.webside h3', { hasText: 'Organ system' }).waitFor(); await shot('44-picked')
+    await p.locator('.webside').getByRole('button', { name: 'Cardiovascular' }).click(); await btn('Read page').click()
+    await btn('Write this page').click(); await p.locator('.brainpage .answer li').waitFor(); await p.getByText(/Up to date/).waitFor(); await shot('45-page')
   })
   }
   if (process.env.E2E_AFTER) await (await import(process.env.E2E_AFTER)).default({ p, step, shot, btn, call, assert, app, dir })

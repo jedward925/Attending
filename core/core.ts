@@ -8,6 +8,7 @@ import { Library } from './library.ts'
 import { ankiDecks, ankiImport, ankiProfiles } from './anki.ts'
 import { stats } from './stats.ts'
 import { suggest } from './taxonomy.ts'
+import { graph } from './graph.ts'
 import type { LocalId, ProviderId } from './ai/providers.ts'
 import type { Level } from './ai/topics.ts'
 import type { DeckOptions, Item, ItemKind, Rating, Scope } from './types.ts'
@@ -122,6 +123,7 @@ export class Core {
     bulk: (...a: Parameters<Cards['bulk']>) => this.cards.bulk(...a),
     browse: (q: string) => this.cards.browse(q),
     tags: () => this.cards.tags(),
+    graph: () => graph(this.db, this.cards, this.now()),
     drafts: () => this.cards.drafts(),
     accept: (ids: number[]) => this.cards.accept(ids),
     deleteNotes: (ids: number[]) => this.cards.deleteNotes(ids),

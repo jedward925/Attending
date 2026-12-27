@@ -1,0 +1,56 @@
+# Attending
+
+A free Mac app for learning medicine. Your notes, diagnostic schemas, illness scripts, journal articles and cases live in one library, and the things you want to remember become spaced-repetition cards. Everything is stored on your Mac and works without internet.
+
+## What it does
+
+- **Library.** Notes, branching diagnostic schemas, illness scripts, articles with their PDFs, and cases. Entries are sorted by organ system and by specialty, link to each other, and can be compared side by side.
+- **Cards.** Fill in the blank, question and answer, both directions, and image labels. Scheduling uses FSRS, the same algorithm as Anki. You can copy decks from Anki with their review history. Your Anki collection is only read, never changed.
+- **Drafted cards.** The model reads an entry, a PDF or a selected passage and proposes cards. Each one has to quote a sentence from the source. Nothing is studied until you approve it.
+- **Practice.** New clinical questions at four difficulty levels, by organ system or specialty. Each question is answered a second time as a check before you see it. Missed questions become draft cards.
+- **Learn.** A lesson on any topic, written from your library and current PubMed abstracts, with numbered sources. It also suggests lessons on what you are forgetting.
+- **Second brain.** A web of everything you have saved, built automatically from your links, organ systems, and the ideas entries and cards share. Each organ system also has a page that pulls together what you know, with a source for each line.
+- **PubMed.** Search for articles and save them. When the full text is free, it is saved for reading offline.
+- **Ask.** Answers from your own library, and from PubMed if you choose, with the passages shown. When your library has nothing on the topic, the answer says so. A button also opens Claude in your browser with an evidence-based prompt, and you can file the answer in your library.
+
+## The model
+
+The default is Google's MedGemma 2, which is free and runs on your Mac through [Ollama](https://ollama.com). The app downloads both for you.
+
+| Choice | Download | Suggested memory |
+|---|---|---|
+| Light | about 7.5 GB | 16 GB |
+| Heavy | about 19 GB | 32 GB |
+
+If you have an API key, you can connect Claude, OpenAI, Gemini, or any service that uses the OpenAI format in Settings. That service then receives your questions and the parts of your library needed to answer them, and it bills your account. Keys are encrypted with the macOS keychain and are never included in backups.
+
+## Install
+
+You need a Mac with Apple silicon, macOS 14 or later, and [Node.js](https://nodejs.org) 24 or later.
+
+```sh
+git clone https://github.com/jedward925/Attending.git
+cd Attending
+npm install
+npm run package
+```
+
+Then move `release/mac-arm64/Attending.app` to your Applications folder.
+
+## Your data
+
+The library is in `~/Library/Application Support/Attending/Library`. A backup is saved every day, the last 30 are kept, and you can copy each one to a second folder. The app sends nothing anywhere unless you download a model, search PubMed, connect an outside service, or press Ask Claude.
+
+Do not enter anything that identifies a patient.
+
+## For study only
+
+Attending is not a medical device and is not for making decisions about patients. Models make mistakes, including confident ones. Check what matters against a current guideline. MedGemma is covered by [Google's Health AI Developer Foundations terms](https://developers.google.com/health-ai-developer-foundations/terms).
+
+## Development
+
+```sh
+npm start        # build and open
+npm test         # unit tests
+npm run build && npm run e2e   # walk through the app in a hidden window
+```

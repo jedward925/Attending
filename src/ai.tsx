@@ -7,7 +7,7 @@ import type { LocalId } from '../core/ai/providers.ts'
 import { LEVELS, type Level } from '../core/ai/topics.ts'
 import type { AiEvent } from '../electron/ai.ts'
 import { ai, api, attempt, go, refresh, toast, useData } from './api.ts'
-import { Confirm, Dialog, Html, plural } from './ui.tsx'
+import { clean, Confirm, Dialog, Html, plural } from './ui.tsx'
 import type { NoteDraft } from './noteform.tsx'
 
 const statusEars = new Set<() => void>()
@@ -63,9 +63,18 @@ export function Answer({ text, onCite }: { text: string; onCite?: (n: number) =>
   const html = useMemo(() => md(text).replace(/(?:\[\d+(?:\s*,\s*\d+)*\])+/g, m => m.match(/\d+/g)!.map(n => `<sup data-cite="${n}">${n}</sup>`).join('')), [text])
   return <div className="answer" onClick={e => { const n = (e.target as HTMLElement).dataset.cite; if (n) onCite?.(+n) }}><Html html={html} /></div>
 }
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+export async function keep(title: string, text: string, sources: Passage[], tags: string[]) {
+  const html = md(text), used = sources.filter(p => text.includes(`[${p.n}]`))
+  const refs = used.length ? `<h3>Sources</h3>${used.map(p => { const name = esc(p.title), url = p.kind === 'item' ? `#/item/${p.ref}` : p.kind === 'paper' ? `https://pubmed.ncbi.nlm.nih.gov/${p.ref}/` : ''; return `<p>[${p.n}] ${url ? `<a href="${url}">${name}</a>` : name}${p.where ? `, ${esc(p.where)}` : ''}</p>` }).join('')}` : ''
+  const g = await api.suggest(html.replace(/<[^>]+>/g, ' '), title)
+  const id = await api.createItem('note', { title: title.slice(0, 140), systems: g.systems, specialty: g.specialty, tags, sections: [{ key: 'notes', label: 'Notes', html: clean(html + refs) }] })
+  refresh()
+  return id
+}
 export function Sources({ list, open, onCard }: { list: Passage[]; open?: number; onCard: (d: NoteDraft) => void }) {
   if (!list.length) return null
-  return <div className="passages">{list.map(p => <details key={p.n + '-' + (open === p.n)} open={open === p.n} id={`p${p.n}`}><summary><sup>{p.n}</sup><b>{p.title}</b>{p.where && <span className="quiet">{p.where}</span>}</summary><blockquote className="quote">{p.text}</blockquote><button onClick={() => p.kind === 'card' ? onCard({ id: p.ref }) : go('item/' + p.ref)}>{p.kind === 'card' ? 'Open card' : 'Open entry'}</button></details>)}</div>
+  return <div className="passages">{list.map(p => <details key={p.n + '-' + (open === p.n)} open={open === p.n} id={`p${p.n}`}><summary><sup>{p.n}</sup><b>{p.title}</b>{p.where && <span className="quiet">{p.where}</span>}</summary><blockquote className="quote">{p.text}</blockquote><div className="row">{p.kind === 'paper' ? <><button onClick={async () => { const r = await attempt(ai.addPaper(String(p.ref))); if (r) { refresh(); toast(r.existed ? 'Already in your library' : 'Article saved to your library', { label: 'Open', run: () => go('item/' + r.id) }) } }}>Add to library</button><button onClick={() => ai.openPaper(String(p.ref))}>Open on PubMed</button></> : <button onClick={() => p.kind === 'card' ? onCard({ id: p.ref }) : go('item/' + p.ref)}>{p.kind === 'card' ? 'Open card' : 'Open entry'}</button>}</div></details>)}</div>
 }
 
 export function Levels({ value, onChange }: { value: Level; onChange: (l: Level) => void }) {

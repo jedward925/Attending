@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BarChart3, CalendarDays, Library, MessageCircleQuestion, Search, Stethoscope, Settings as Gear, SquareStack, Table2 } from 'lucide-react'
+import { BarChart3, CalendarDays, GraduationCap, Library, MessageCircleQuestion, Search, Stethoscope, Settings as Gear, SquareStack, Table2, Waypoints } from 'lucide-react'
 import type { Settings } from '../core/core.ts'
 import { api, attempt, go, native, setToaster, useRoute } from './api.ts'
 import { Dialog, KindIcon } from './ui.tsx'
@@ -13,6 +13,8 @@ import { StudyPage } from './study.tsx'
 import { BrowsePage } from './browse.tsx'
 import { StatsPage } from './stats.tsx'
 import { SettingsPage } from './settings.tsx'
+import { LearnPage } from './learn.tsx'
+import { BrainPage } from './brain.tsx'
 import { AskPage } from './ask.tsx'
 import { PracticePage } from './practice.tsx'
 import { DraftsPage } from './drafts.tsx'
@@ -20,7 +22,7 @@ import { NoteForm, type NoteDraft } from './noteform.tsx'
 import { statusChanged } from './ai.tsx'
 import './style.css'
 
-const NAV = [['today', 'Today', CalendarDays], ['library', 'Library', Library], ['cards', 'Cards', SquareStack], ['practice', 'Practice', Stethoscope], ['ask', 'Ask', MessageCircleQuestion], ['browse', 'Browse', Table2], ['progress', 'Progress', BarChart3]] as const
+const NAV = [['today', 'Today', CalendarDays], ['library', 'Library', Library], ['cards', 'Cards', SquareStack], ['practice', 'Practice', Stethoscope], ['learn', 'Learn', GraduationCap], ['ask', 'Ask', MessageCircleQuestion], ['brain', 'Second brain', Waypoints], ['browse', 'Browse', Table2], ['progress', 'Progress', BarChart3]] as const
 
 function App() {
   const { path, q } = useRoute()
@@ -35,7 +37,7 @@ function App() {
     attempt(api.settings()).then(s => s && setSettings(s))
     window.bridge.onMenu(c => { if (document.querySelector('dialog[open]')) return; if (c === 'settings') go('settings'); if (c === 'card') setDraft({}); if (c === 'entry') setEntry({}); if (c === 'search') setSearch(true) })
   }, [])
-  useEffect(() => { clearTimeout(timer.current); setNote(x => x?.act?.label === 'Undo' || x?.act?.label === 'Edit' ? null : x) }, [path])
+  useEffect(() => { clearTimeout(timer.current); setNote(x => x && (x.bad || x.act?.label === 'Undo' || x.act?.label === 'Edit') ? null : x) }, [path])
   useEffect(() => { document.documentElement.style.setProperty('--card-size', (settings?.textSize ?? 18) + 'px') }, [settings])
   const change = (s: Partial<Settings>) => { setSettings(x => ({ ...x!, ...s })); attempt(async () => { await api.setSettings(s); if (s.provider || s.localModel || s.models) statusChanged() }); if (s.theme) native.theme(s.theme) }
   const edit = async (d: NoteDraft) => { await Promise.all([...pending].map(f => f())); setDraft(d) }
@@ -52,7 +54,8 @@ function App() {
       <div className="view" key={page === 'item' ? path : page}>
         {page === 'library' ? <LibraryPage q={q} {...grouping} onNew={p => setEntry(p ?? {})} /> : page === 'item' ? <ItemPage id={+arg} onCard={edit} settings={settings} change={change} /> : page === 'compare' ? <ComparePage ids={(q.get('ids') ?? '').split(',').map(Number).filter(Boolean)} />
           : page === 'cards' ? <DecksPage onNewCard={() => setDraft({})} /> : page === 'study' ? <StudyPage q={q} onCard={edit} editing={!!draft} /> : page === 'browse' ? <BrowsePage q0={q.get('q') ?? ''} onCard={edit} />
-            : page === 'ask' ? <AskPage settings={settings} change={change} onCard={edit} /> : page === 'practice' ? <PracticePage q={q} settings={settings} change={change} onCard={edit} editing={!!draft} /> : page === 'drafts' ? <DraftsPage onCard={edit} />
+            : page === 'ask' ? <AskPage settings={settings} change={change} onCard={edit} /> : page === 'learn' ? <LearnPage settings={settings} change={change} onCard={edit} /> : page === 'brain' ? <BrainPage system={arg ?? ''} settings={settings} change={change} onCard={edit} />
+            : page === 'practice' ? <PracticePage q={q} settings={settings} change={change} onCard={edit} editing={!!draft} /> : page === 'drafts' ? <DraftsPage onCard={edit} />
             : page === 'progress' ? <StatsPage /> : page === 'settings' ? <SettingsPage settings={settings} change={change} reload={() => api.settings().then(setSettings)} /> : <TodayPage {...grouping} onNew={() => setEntry({})} onCard={() => setDraft({})} />}
       </div>
       {draft && <NoteForm draft={draft} onClose={() => setDraft(null)} />}

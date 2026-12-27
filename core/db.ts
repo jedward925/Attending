@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 
-export const SCHEMA_VERSION = 1
+export const SCHEMA_VERSION = 2
 
 const V1 = `
 create table settings(key text primary key, value text not null);
@@ -30,6 +30,7 @@ create index notes_item on notes(item_id);
 create virtual table search using fts5(kind unindexed, ref unindexed, title, body, tokenize='porter unicode61');
 insert into decks(id, name) values (1, 'My cards');
 `
+const V2 = 'create table pages(system text primary key, text text not null, sources text not null, made integer not null);'
 
 export class Db {
   sql: DatabaseSync
@@ -41,6 +42,7 @@ export class Db {
     const v = (this.sql.prepare('pragma user_version').get() as { user_version: number }).user_version
     if (v > SCHEMA_VERSION) throw new Error('This library was saved by a newer version of Attending.')
     if (v < 1) this.tx(() => { this.sql.exec(V1); this.sql.exec('pragma user_version=1') })
+    if (v < 2) this.tx(() => { this.sql.exec(V2); this.sql.exec('pragma user_version=2') })
   }
   private stmt(q: string) {
     let s = this.cache.get(q)

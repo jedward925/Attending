@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { FileText, Pin, Plus, SquareStack, Trash2, Upload } from 'lucide-react'
+import { FileText, Pin, Plus, Search, SquareStack, Trash2, Upload } from 'lucide-react'
 import { KINDS, SPECIALTIES, SYSTEMS, kindOf, specialtyName, systemName } from '../core/taxonomy.ts'
 import type { ItemKind } from '../core/types.ts'
 import { api, attempt, go, refresh, toast, useData } from './api.ts'
 import { ago, Confirm, Dialog, KindIcon, plural, Seg, SystemIcon } from './ui.tsx'
 import { addPdf } from './item.tsx'
+import { PaperSearch } from './learn.tsx'
 
 export async function importPdfs(files: File[], preset = {}) {
   let last = 0
@@ -36,6 +37,7 @@ export function LibraryPage({ q, group, setGroup, onNew }: { q: URLSearchParams;
   const [items] = useData(() => api.items({ kind, system, specialty, trashed, sort }), [kind, system, specialty, trashed, sort])
   const [o] = useData(() => api.overview(), [])
   const [compare, setCompare] = useState<number[]>([])
+  const [papers, setPapers] = useState(false)
   const [ask, setAsk] = useState(false)
   const to = (p: Record<string, string | undefined>) => { const n = new URLSearchParams(Object.entries({ kind, system, specialty, ...p }).filter(x => x[1]) as [string, string][]); go('library?' + n) }
   const cats = group === 'system' ? SYSTEMS : SPECIALTIES, cur = group === 'system' ? system : specialty
@@ -59,6 +61,7 @@ export function LibraryPage({ q, group, setGroup, onNew }: { q: URLSearchParams;
         <div className="row spread head"><h1>{title}</h1>
           <div className="row">{trashed ? <button className="danger" disabled={!items?.length} onClick={() => setAsk(true)}>Empty trash</button> : <>
             {due > 0 && <button onClick={() => go(`study?${group}=${cur}`)}>Study {due} due</button>}
+            <button onClick={() => setPapers(true)}><Search size={15} />Find articles</button>
             <label className="button"><Upload size={15} />Add PDFs<input type="file" accept="application/pdf" multiple hidden onChange={e => { importPdfs([...(e.target.files ?? [])], preset); e.target.value = '' }} /></label>
             <button className="primary" onClick={() => onNew(preset)}><Plus size={16} />New entry</button></>}</div></div>
         {!trashed && <div className="row spread"><div className="tabs" role="group" aria-label="Kind"><button aria-pressed={!kind} onClick={() => to({ kind: undefined })}>All</button>{KINDS.map(k => <button key={k.id} aria-pressed={kind === k.id} onClick={() => to({ kind: k.id })}>{k.plural}</button>)}</div>
@@ -72,6 +75,7 @@ export function LibraryPage({ q, group, setGroup, onNew }: { q: URLSearchParams;
           </div>))}</div>
         {items && !items.length && <div className="empty">{trashed ? <p>The trash is empty.</p> : <><p>{cur || kind ? 'Nothing here yet.' : 'Your library is empty. Start with something you saw or read today, or drop a PDF here.'}</p><button onClick={() => onNew(preset)}><Plus size={15} />New entry</button></>}</div>}
       </div>
+      {papers && <PaperSearch onClose={() => setPapers(false)} />}
       {ask && <Confirm title="Empty the trash?" body="These entries and their PDFs will be deleted for good. Cards made from them stay." action="Empty trash" onClose={() => setAsk(false)} onYes={async () => { await attempt(api.emptyTrash()); refresh(); go('library') }} />}
     </div>
   )

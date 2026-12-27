@@ -4,7 +4,7 @@ import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmS
 import { createServer } from 'node:net'
 import { totalmem } from 'node:os'
 import { join } from 'node:path'
-import type { LocalId, Request } from './providers.ts'
+import { runaway, type LocalId, type Request } from './providers.ts'
 
 const VERSION = 'v0.40.26'
 const RUNTIME = { url: `https://github.com/ollama/ollama/releases/download/${VERSION}/ollama-darwin.tgz`, sha256: '9398294c675959cbe0e01aa87682dc01efd36a38d307eaa7ce1ba4bae040ab3c', bytes: 199141603 }
@@ -124,23 +124,32 @@ export class LocalModel {
   }
 
   async complete(id: LocalId, r: Request): Promise<string> {
+    for (let turn = 0; ; turn++) {
+      const text = await this.once(id, r, turn)
+      if (text !== null) return text
+      if (turn === 2) throw new Error('The model lost its way on this one. Try again, or use the heavy model.')
+    }
+  }
+  private async once(id: LocalId, r: Request, turn: number): Promise<string | null> {
     if (!existsSync(this.bin) || !this.installed().includes(id)) throw new Error(`The ${LOCAL[id].name.toLowerCase()} model is not downloaded yet. You can get it in Settings.`)
     await this.start()
-    let text = '', end = ''
+    let text = '', end = '', looked = 0
+    const cut = new AbortController()
     try {
       for await (const l of this.lines('/api/chat', {
         model: LOCAL[id].tag, stream: true, think: false, keep_alive: '10m', ...(r.schema ? { format: r.schema } : {}),
-        messages: [{ role: 'system', content: r.system }, { role: 'user', content: r.prompt }], options: { num_ctx: 12288, num_predict: r.maxTokens, temperature: 0.4 },
-      }, r.signal)) {
+        messages: [{ role: 'system', content: r.system }, { role: 'user', content: r.prompt }], options: { num_ctx: 12288, num_predict: r.maxTokens, temperature: 0.4 + turn * 0.2 },
+      }, AbortSignal.any([r.signal, cut.signal]))) {
         const t = l.message?.content ?? ''
         if (t) { text += t; r.onText?.(t) }
+        if (r.schema && text.length - looked > 200) { looked = text.length; if (runaway(text, r.maxString ?? 1800)) { cut.abort(); return null } }
         if (l.done) end = l.done_reason ?? 'stop'
       }
     } catch (e) {
       if (r.signal.aborted) throw new Error('Stopped.')
       throw e instanceof TypeError ? new Error('The free model stopped unexpectedly. This Mac may be low on memory. Close other apps, or switch to the light model in Settings.') : e
     }
-    if (end === 'length' && r.schema) throw new Error('The model ran out of room. Try again with less text.')
+    if (end === 'length' && r.schema && !r.partial) return null
     return text
   }
 }

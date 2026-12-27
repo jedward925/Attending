@@ -3,7 +3,7 @@ import OpenAI from 'openai'
 
 export type ProviderId = 'local' | 'anthropic' | 'openai' | 'google' | 'custom'
 export type LocalId = 'e4b' | '26b'
-export interface Request { system: string; prompt: string; schema?: object; maxTokens: number; signal: AbortSignal; onText?: (chunk: string) => void }
+export interface Request { system: string; prompt: string; schema?: object; partial?: boolean; maxString?: number; maxTokens: number; signal: AbortSignal; onText?: (chunk: string) => void }
 
 const BASE: Record<string, string | undefined> = { google: 'https://generativelanguage.googleapis.com/v1beta/openai/' }
 
@@ -37,7 +37,10 @@ export async function listModels(p: Exclude<ProviderId, 'local'>, key: string, b
   } catch (e) { throw explain(e) }
 }
 
-export async function remote(p: Exclude<ProviderId, 'local'>, key: string, base: string, model: string, r: Request): Promise<string> {
+const portable = (s: any): any => Array.isArray(s) ? s.map(portable) : s && typeof s === 'object' ? Object.fromEntries(Object.entries(s).filter(([k]) => k !== 'maxItems').map(([k, v]) => [k, portable(v)])) : s
+
+export async function remote(p: Exclude<ProviderId, 'local'>, key: string, base: string, model: string, ask: Request): Promise<string> {
+  const r = { ...ask, schema: ask.schema && portable(ask.schema) }
   if (!model) throw new Error('Choose a model in Settings first.')
   try {
     if (p === 'anthropic') {
@@ -70,6 +73,23 @@ export async function remote(p: Exclude<ProviderId, 'local'>, key: string, base:
   } catch (e) { throw explain(e) }
 }
 
+export function runaway(text: string, limit: number): boolean {
+  let open = -1
+  for (let i = 0; i < text.length; i++) { if (text[i] === '\\') i++; else if (text[i] === '"') open = open < 0 ? i : -1 }
+  if (open >= 0 && text.length - open > limit) return true
+  const tail = text.slice(-30)
+  return text.length > 400 && (!tail.trim() || text.slice(-600).split(tail).length > 5)
+}
+export function parseList<T>(text: string): T[] {
+  const out: T[] = []
+  let depth = 0, from = 0, quoted = false
+  for (let i = text.indexOf('['); i >= 0 && i < text.length; i++) {
+    const c = text[i]
+    if (quoted) { if (c === '\\') i++; else if (c === '"') quoted = false } else if (c === '"') quoted = true
+    else if (c === '{') { if (!depth++) from = i } else if (c === '}' && !--depth) { try { out.push(JSON.parse(text.slice(from, i + 1))) } catch {} }
+  }
+  return out
+}
 export function parseJson<T>(text: string): T {
   const a = text.indexOf('{'), b = text.lastIndexOf('}')
   try { return JSON.parse(text.slice(a, b + 1)) } catch { throw new Error('The model gave an answer Attending could not read. Try again.') }

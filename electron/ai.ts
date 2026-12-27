@@ -5,6 +5,7 @@ import type { Core } from '../core/core.ts'
 import { LocalModel } from '../core/ai/local.ts'
 import { checkBase, listModels, remote, type LocalId, type ProviderId } from '../core/ai/providers.ts'
 import { PROVIDERS } from '../core/ai/names.ts'
+import { PubMed, type Kind } from '../core/pubmed.ts'
 import { Tasks, type Question } from '../core/ai/tasks.ts'
 
 type Outside = Exclude<ProviderId, 'local'>
@@ -37,13 +38,14 @@ export function createAi(core: () => Core, dir: string, memoryOnly: boolean, vis
   const has = (p: Outside) => !!held[p] || !!stored()[p]
   const known = (p: string): Outside => { const x = PROVIDERS.find(v => v.id === p); if (!x) throw new Error('That service is not available.'); return x.id }
 
+  const pubmed = new PubMed(memoryOnly ? process.env.ATTENDING_PUBMED : undefined)
   const tasks = new Tasks(core, async r => {
     const s = core().settings()
     if (s.provider === 'local') return local.complete(s.localModel, r)
     const p = known(s.provider)
     if (p !== 'custom' && !has(p)) throw new Error('Add your API key in Settings, or switch back to the free model.')
     return remote(p, key(p), s.baseUrl, s.models[p] ?? '', r)
-  })
+  }, pubmed)
   const job = async <T,>(id: string, run: (signal: AbortSignal) => Promise<T>): Promise<T> => {
     if (jobs.has(id)) throw new Error('That is already running.')
     const c = new AbortController()
@@ -75,7 +77,14 @@ export function createAi(core: () => Core, dir: string, memoryOnly: boolean, vis
     disconnect: (p: string) => { const id = known(p); store(id, ''); if (core().settings().provider === id) core().setSettings({ provider: 'local' }); send({ kind: 'status' }) },
     keyPage: (p: string) => { const u = PROVIDERS.find(x => x.id === p)?.keys; if (u) return visit(u) },
     cancel: (id: string) => { jobs.get(id)?.abort() },
-    ask: (id: string, question: string) => job(id, s => tasks.ask(question, s, text => send({ kind: 'text', job: id, text }))),
+    ask: (id: string, question: string, papers: boolean) => job(id, s => tasks.ask(question, papers, s, text => send({ kind: 'text', job: id, text }))),
+    lesson: (id: string, o: Parameters<Tasks['lesson']>[0]) => job(id, s => tasks.lesson(o, s, text => send({ kind: 'text', job: id, text }), text => send({ kind: 'stage', job: id, text }))),
+    ideas: () => tasks.ideas(),
+    brain: (system: string) => tasks.brain(system),
+    writePage: (id: string, system: string) => job(id, s => tasks.writePage(system, s, text => send({ kind: 'text', job: id, text }))),
+    papers: (query: string, kind: Kind) => pubmed.search(query, kind, 15),
+    addPaper: (pmid: string) => tasks.addPaper(pmid),
+    openPaper: (pmid: string) => { if (/^\d+$/.test(pmid)) visit(`https://pubmed.ncbi.nlm.nih.gov/${pmid}/`) },
     draft: (id: string, o: Parameters<Tasks['draft']>[0]) => job(id, s => tasks.draft(o, s, (done, of) => send({ kind: 'progress', job: id, done, of }))),
     question: (id: string, o: Parameters<Tasks['question']>[0]) => job(id, s => tasks.question(o, s, text => send({ kind: 'stage', job: id, text }))),
     record: (q: Question, choice: number) => tasks.record(q, choice),

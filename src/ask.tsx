@@ -3,19 +3,19 @@ import { ArrowUpRight, BookmarkPlus, Square } from 'lucide-react'
 import type { Settings } from '../core/core.ts'
 import type { Passage } from '../core/ai/tasks.ts'
 import { PROVIDERS } from '../core/ai/names.ts'
-import { ai, api, attempt, go, refresh, toast } from './api.ts'
-import { Answer, Gate, hear, jobId, md, MODELS, Sources, store, useAi } from './ai.tsx'
-import { clean, Dialog } from './ui.tsx'
+import { ai, attempt, go, toast } from './api.ts'
+import { Answer, Gate, hear, jobId, keep, MODELS, Sources, store, useAi } from './ai.tsx'
+import { Dialog } from './ui.tsx'
 import type { NoteDraft } from './noteform.tsx'
 
 interface Turn { id: string; question: string; text: string; sources: Passage[] | null; error: string }
 const talk = store<{ turns: Turn[] }>({ turns: [] })
 const change = (id: string, p: (t: Turn) => Partial<Turn>) => talk.set({ turns: talk.get().turns.map(t => t.id === id ? { ...t, ...p(t) } : t) })
 hear(e => { if (e.kind === 'text') change(e.job, t => t.sources ? {} : { text: t.text + e.text }) })
-async function ask(question: string) {
+async function ask(question: string, pubmed: boolean) {
   const id = jobId('ask')
   talk.set({ turns: [{ id, question, text: '', sources: null, error: '' }, ...talk.get().turns] })
-  try { const r = await ai.ask(id, question); change(id, () => r) } catch (e) { change(id, () => ({ error: (e as Error).message, sources: [] })) }
+  try { const r = await ai.ask(id, question, pubmed); change(id, () => r) } catch (e) { change(id, () => ({ error: (e as Error).message, sources: [] })) }
 }
 const forClaude = (q: string) => `${q}
 
@@ -28,25 +28,19 @@ I am an internal medicine resident studying this topic. Please search for curren
 - If you could not verify something, say so. Do not guess at references.
 - Finish with three facts worth remembering.`
 
-async function keep(title: string, html: string, tags: string[]) {
-  const g = await api.suggest(html.replace(/<[^>]+>/g, ' '), title)
-  const id = await api.createItem('note', { title: title.slice(0, 140), systems: g.systems, specialty: g.specialty, tags, sections: [{ key: 'notes', label: 'Notes', html: clean(html) }] })
-  refresh()
-  return id
-}
-
 export function AskPage({ settings, change: set, onCard }: { settings: Settings; change: (s: Partial<Settings>) => void; onCard: (d: NoteDraft) => void }) {
   const s = useAi(), { turns } = talk.use()
-  const [q, setQ] = useState('')
+  const [q, setQ] = useState(''), [pubmed, setPubmed] = useState(false)
   const [claude, setClaude] = useState<string | null>(null)
-  const send = () => { const t = q.trim(); if (t && s?.ready) { setQ(''); ask(t) } }
+  const send = () => { const t = q.trim(); if (t && s?.ready) { setQ(''); ask(t, pubmed) } }
   const toClaude = (t: string) => { attempt(ai.openClaude(forClaude(t))); navigator.clipboard.writeText(forClaude(t)).catch(() => {}); setClaude(t) }
   if (!s) return null
   const who = s.provider === 'local' ? `${MODELS.find(m => m.id === s.localModel)!.name} model on this Mac` : PROVIDERS.find(p => p.id === s.provider)!.name
   return (
     <div className="page-body ask"><h1>Ask</h1>
       <div className="askbox"><textarea autoFocus rows={2} aria-label="Your question" placeholder="Ask about anything you have saved, or anything new" value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }} />
-        <div className="row spread wrap"><span className="quiet small">{who}. Leave out anything that identifies a patient.</span><div className="row"><button disabled={!q.trim()} title="Opens claude.ai in your browser with an evidence-based prompt" onClick={() => toClaude(q.trim())}>Ask Claude<ArrowUpRight size={15} /></button><button className="primary" disabled={!q.trim() || !s.ready} onClick={send}>Ask my library</button></div></div></div>
+        <div className="row spread wrap"><label className="inline"><input type="checkbox" checked={pubmed} onChange={e => setPubmed(e.target.checked)} />Also search PubMed</label><div className="row"><button disabled={!q.trim()} title="Opens claude.ai in your browser with an evidence-based prompt" onClick={() => toClaude(q.trim())}>Ask Claude<ArrowUpRight size={15} /></button><button className="primary" disabled={!q.trim() || !s.ready} onClick={send}>{pubmed ? 'Ask' : 'Ask my library'}</button></div></div></div>
+      <p className="quiet small">{who}. Leave out anything that identifies a patient.</p>
       <Gate settings={settings} change={set} />
       {!turns.length && s.ready && <p className="quiet">Ask my library answers from your own notes, articles and cards, and shows the passages it used. Ask Claude opens Claude in your browser for answers from current research.</p>}
       {turns.map(t => <Exchange key={t.id} t={t} onCard={onCard} onClaude={() => toClaude(t.question)} />)}
@@ -60,11 +54,11 @@ function Exchange({ t, onCard, onClaude }: { t: Turn; onCard: (d: NoteDraft) => 
   const busy = !t.sources
   return (
     <article className="exchange"><h2>{t.question}</h2>
-      {t.sources && !t.sources.length && !t.error && <p className="notice">Nothing in your library covers this, so this answer comes from the model's general knowledge. Check it before you rely on it.</p>}
-      {t.text ? <Answer text={t.text} onCite={n => { setOpen(undefined); setTimeout(() => { setOpen(n); document.getElementById(`p${n}`)?.scrollIntoView({ block: 'nearest' }) }) }} /> : busy && <p className="quiet working">Reading your library…</p>}
+      {t.sources && !t.sources.length && !t.error && <p className="notice">No sources cover this, so this answer comes from the model's general knowledge. Check it before you rely on it.</p>}
+      {t.text ? <Answer text={t.text} onCite={n => { setOpen(undefined); setTimeout(() => { setOpen(n); document.getElementById(`p${n}`)?.scrollIntoView({ block: 'nearest' }) }) }} /> : busy && <p className="quiet working">Looking through your sources…</p>}
       {t.error && <p className="failed">{t.error}</p>}
       {t.sources && <Sources list={t.sources} open={open} onCard={onCard} />}
-      <div className="row">{busy ? <button onClick={() => ai.cancel(t.id)}><Square size={13} />Stop</button> : <>{t.text && !t.error && <button onClick={async () => { const id = await attempt(keep(t.question, md(t.text.replace(/\s*\[\d+\]/g, '')), ['ai-answer'])); if (id) toast('Saved to your library', { label: 'Open', run: () => go('item/' + id) }) }}><BookmarkPlus size={15} />Save to library</button>}<button onClick={onClaude}>Ask Claude<ArrowUpRight size={15} /></button></>}</div>
+      <div className="row">{busy ? <button onClick={() => ai.cancel(t.id)}><Square size={13} />Stop</button> : <>{t.text && !t.error && <button onClick={async () => { const id = await attempt(keep(t.question, t.text, t.sources ?? [], ['ai-answer'])); if (id) toast('Saved to your library', { label: 'Open', run: () => go('item/' + id) }) }}><BookmarkPlus size={15} />Save to library</button>}<button onClick={onClaude}>Ask Claude<ArrowUpRight size={15} /></button></>}</div>
     </article>
   )
 }
@@ -72,7 +66,7 @@ function Exchange({ t, onCard, onClaude }: { t: Turn; onCard: (d: NoteDraft) => 
 function Paste({ question, onClose }: { question: string; onClose: () => void }) {
   const [text, setText] = useState('')
   const [title, setTitle] = useState(question.replace(/\s+/g, ' ').slice(0, 140))
-  const save = () => attempt(async () => { const id = await keep(title.trim() || question, md(text), ['ai-answer', 'claude']); onClose(); go('item/' + id); toast('Saved to your library') })
+  const save = () => attempt(async () => { const id = await keep(title.trim() || question, text, [], ['ai-answer', 'claude']); onClose(); go('item/' + id); toast('Saved to your library') })
   return (
     <Dialog wide title="Bring Claude's answer back" onClose={onClose} footer={<><span className="grow quiet small">The prompt is also on your clipboard.</span><button onClick={onClose}>Not now</button><button className="primary" disabled={!text.trim()} onClick={save}>Save to library</button></>}>
       <p>Claude opened in your browser with your question filled in. Send it there, copy the answer, and paste it here.</p>
