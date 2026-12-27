@@ -1,11 +1,11 @@
-export type ItemKind = 'note' | 'schema' | 'script' | 'article' | 'case'
+export type ItemKind = 'note' | 'schema' | 'script' | 'article' | 'case' | 'review'
 export type NoteType = 'basic' | 'reversed' | 'cloze' | 'occlusion'
 export type CardState = 0 | 1 | 2 | 3
 export type Rating = 1 | 2 | 3 | 4
 
 export interface Section { key: string; label: string; html: string }
 export interface TreeNode { id: string; text: string; children: TreeNode[] }
-export interface Source { authors?: string; journal?: string; year?: string; doi?: string; pmid?: string; url?: string }
+export interface Source { authors?: string; journal?: string; year?: string; doi?: string; pmid?: string; url?: string; notion?: string }
 
 export interface Item {
   id: number; kind: ItemKind; title: string; specialty: string; systems: string[]; topic: string; tags: string[]

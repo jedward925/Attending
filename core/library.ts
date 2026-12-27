@@ -47,7 +47,7 @@ export class Library {
   destroy(id: number): string[] {
     return this.db.tx(() => {
       const stored = this.db.all('select stored s from files where item_id=?', id).map(r => r.s)
-      for (const q of ['delete from files where item_id=?', 'delete from item_systems where item_id=?', 'delete from links where from_id=?', 'delete from links where to_id=?', 'update notes set item_id=null where item_id=?', 'delete from items where id=?']) this.db.run(q, id)
+      for (const q of ['delete from files where item_id=?', 'delete from item_systems where item_id=?', 'delete from links where from_id=?', 'delete from links where to_id=?', 'delete from portions where review_id=?', 'update notes set item_id=null where item_id=?', 'delete from items where id=?']) this.db.run(q, id)
       this.index(id)
       return stored
     })

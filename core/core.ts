@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { Db, SCHEMA_VERSION } from './db.ts'
 import { Cards, type NoteInput } from './cards.ts'
 import { Library } from './library.ts'
+import { Reviews } from './portions.ts'
 import { ankiDecks, ankiImport, ankiProfiles } from './anki.ts'
 import { stats } from './stats.ts'
 import { suggest } from './taxonomy.ts'
@@ -19,13 +20,13 @@ const IMAGES: Record<string, string> = { 'image/png': '.png', 'image/jpeg': '.jp
 const KEEP = 30
 
 export class Core {
-  db: Db; cards: Cards; library: Library
+  db: Db; cards: Cards; library: Library; reviews: Reviews
   readonly media: string; readonly files: string; readonly backups: string
   constructor(public dir: string, private now: () => number = Date.now) {
     this.media = join(dir, 'media'); this.files = join(dir, 'files'); this.backups = join(dir, 'backups')
     for (const d of [dir, this.media, this.files, this.backups]) mkdirSync(d, { recursive: true, mode: 0o700 })
     this.db = new Db(join(dir, 'attending.db'))
-    this.cards = new Cards(this.db, now); this.library = new Library(this.db, now)
+    this.cards = new Cards(this.db, now); this.library = new Library(this.db, now); this.reviews = new Reviews(this.db, this.library)
   }
 
   settings(): Settings { return { ...SETTINGS, ...Object.fromEntries(this.db.all('select * from settings').filter(r => r.key in SETTINGS).map(r => [r.key, JSON.parse(r.value)])) } }
@@ -62,7 +63,7 @@ export class Core {
     const path = join(this.dir, 'attending.db')
     for (const s of ['-wal', '-shm']) rmSync(path + s, { force: true })
     copyFileSync(src, path + '.new'); renameSync(path + '.new', path)
-    this.db = new Db(path); this.cards = new Cards(this.db, this.now); this.library = new Library(this.db, this.now)
+    this.db = new Db(path); this.cards = new Cards(this.db, this.now); this.library = new Library(this.db, this.now); this.reviews = new Reviews(this.db, this.library)
   }
 
   saveImage(data: Uint8Array, mime: string): string {
@@ -127,8 +128,11 @@ export class Core {
     drafts: () => this.cards.drafts(),
     accept: (ids: number[]) => this.cards.accept(ids),
     deleteNotes: (ids: number[]) => this.cards.deleteNotes(ids),
-    practiceLog: () => this.db.all('select id, created, topic, systems, level, choice=correct ok from practice order by id desc limit 200') as { id: number; created: number; topic: string; systems: string; level: number; ok: number }[],
-    practiceItem: (id: number) => { const r = this.db.get('select question, choice from practice where id=?', id); if (!r) throw new Error('That question is gone.'); return { question: JSON.parse(r.question), choice: r.choice as number } },
+    gather: (o: Parameters<Reviews['gather']>[0]) => this.reviews.gather(o),
+    makeReview: (title: string, picks: { id: string; part: string }[]) => this.reviews.make(title, picks),
+    reviewChanges: (id: number) => this.reviews.changes(id),
+    updateReview: (id: number) => this.reviews.update(id),
+    insert: (itemId: number, spot: string, html: string) => this.reviews.insert(itemId, spot, html),
     stats: () => stats(this.db, this.cards, this.now()),
     ankiProfiles: () => ankiProfiles(),
     ankiDecks: (p: string) => ankiDecks(p),

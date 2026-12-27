@@ -64,5 +64,6 @@ export const KINDS: { id: ItemKind; name: string; plural: string; blurb: string;
   { id: 'script', name: 'Illness script', plural: 'Illness scripts', blurb: 'The pattern of one disease', sections: () => sec('Who gets it', 'Pathophysiology', 'Time course', 'Key features', 'Workup', 'Management', 'Mimics and how to tell them apart', 'Do not miss') },
   { id: 'article', name: 'Journal article', plural: 'Articles', blurb: 'A paper, with its PDF and your appraisal', sections: () => sec('Bottom line', 'Question', 'Methods', 'Results', 'Limitations', 'How this changes what I do') },
   { id: 'case', name: 'Case', plural: 'Cases', blurb: 'A published or de-identified case', sections: () => sec('Presentation', 'Exam and data', 'Problem representation', 'Differential', 'Diagnosis and course', 'Teaching points') },
+  { id: 'review', name: 'Review page', plural: 'Review pages', blurb: 'Portions of your notes, brought together', sections: () => sec('Notes') },
 ]
 export const kindOf = (id: ItemKind) => KINDS.find(k => k.id === id)!

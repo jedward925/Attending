@@ -37,7 +37,7 @@ export function DraftsPage({ onCard }: { onCard: (d: NoteDraft) => void }) {
       {n ? <><main><CardFace note={n} ord={n.type === 'cloze' ? clozeNumbers(n.fields.text ?? '')[0] ?? 1 : 0} answer />
         <div className="origin proof"><h3>Where this came from</h3><blockquote className="quote">{n.quote}</blockquote>{n.itemTitle && <button className="plain" onClick={() => go('item/' + n.item_id)}>{n.itemTitle}</button>}<div className="row">{n.systems.map(s => <SystemIcon key={s} id={s} size={16} />)}</div></div></main>
         <footer><div /><div className="rate verdict"><button className="r1" onClick={toss}><Trash2 size={16} />Discard<kbd>X</kbd></button><button className="r2" onClick={() => onCard({ id: n.id })}><Pencil size={16} />Edit<kbd>E</kbd></button><button className="r3" onClick={accept}><Check size={16} />Approve<kbd>A</kbd></button></div><div /></footer></>
-        : <main className="done"><h1>{busy.job ? 'Drafting cards' : 'No drafts waiting'}</h1><p>{busy.job ? 'They show up here as they are written.' : 'Open a library entry and choose Draft cards. Missed practice questions land here too.'}</p>{!busy.job && <button className="primary" onClick={() => go('library')}>Open library</button>}</main>}
+        : <main className="done"><h1>{busy.job ? 'Drafting cards' : 'No drafts waiting'}</h1><p>{busy.job ? 'They show up here as they are written.' : 'Open a library entry and choose Draft cards.'}</p>{!busy.job && <button className="primary" onClick={() => go('library')}>Open library</button>}</main>}
     </div>
   )
 }

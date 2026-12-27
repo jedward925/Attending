@@ -30,7 +30,7 @@ export function useAi() {
 
 export const MODELS: { id: LocalId; name: string; size: string; blurb: string; memory: number }[] = [
   { id: 'e4b', name: 'Light', size: '7.5 GB', blurb: 'Faster. Good for drafting cards and quick questions.', memory: 16 },
-  { id: '26b', name: 'Heavy', size: '19 GB', blurb: 'Slower and stronger. Better for harder practice questions.', memory: 32 },
+  { id: '26b', name: 'Heavy', size: '19 GB', blurb: 'Slower and stronger. Better at comparing an answer with your notes.', memory: 32 },
 ]
 export function LocalModels({ settings, change }: { settings: Settings; change: (s: Partial<Settings>) => void }) {
   const s = useAi()

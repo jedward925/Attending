@@ -1,12 +1,12 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import DOMPurify from 'dompurify'
-import { Baby, Bean, Bone, Brain, Droplet, Flame, Hand, HeartPulse, Layers, MessageCircle, Shield, Stethoscope, Utensils, Wind, X, BookOpen, Briefcase, GitBranch, NotebookPen, ScrollText, type LucideIcon } from 'lucide-react'
+import { Baby, Bean, Bone, Brain, Droplet, Flame, Hand, HeartPulse, Layers, MessageCircle, Shield, Stethoscope, Utensils, Wind, X, BookOpen, Briefcase, GitBranch, LayoutList, NotebookPen, ScrollText, type LucideIcon } from 'lucide-react'
 import { SPECIALTIES, SYSTEMS, systemName } from '../core/taxonomy.ts'
 import type { ItemKind } from '../core/types.ts'
 import { api, useData } from './api.ts'
 
 const ICONS: Record<string, LucideIcon> = { cardiovascular: HeartPulse, respiratory: Wind, gastrointestinal: Utensils, renal: Bean, endocrine: Flame, hematologic: Droplet, immune: Shield, musculoskeletal: Bone, nervous: Brain, integumentary: Hand, reproductive: Baby, psychiatric: MessageCircle, multisystem: Layers }
-const KIND_ICONS: Record<ItemKind, LucideIcon> = { note: NotebookPen, schema: GitBranch, script: ScrollText, article: BookOpen, case: Briefcase }
+const KIND_ICONS: Record<ItemKind, LucideIcon> = { note: NotebookPen, schema: GitBranch, script: ScrollText, article: BookOpen, case: Briefcase, review: LayoutList }
 export const SystemIcon = ({ id, size = 18 }: { id: string; size?: number }) => { const I = ICONS[id] ?? Stethoscope; return <I size={size} strokeWidth={1.75} aria-hidden /> }
 export const KindIcon = ({ kind, size = 17 }: { kind: ItemKind; size?: number }) => { const I = KIND_ICONS[kind]; return <I size={size} strokeWidth={1.75} aria-hidden /> }
 

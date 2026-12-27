@@ -5,11 +5,12 @@ import type { Core } from '../core/core.ts'
 import { LocalModel } from '../core/ai/local.ts'
 import { checkBase, listModels, remote, type LocalId, type ProviderId } from '../core/ai/providers.ts'
 import { PROVIDERS } from '../core/ai/names.ts'
+import type { Web } from './oe.ts'
 import { PubMed, type Kind } from '../core/pubmed.ts'
-import { Tasks, type Question } from '../core/ai/tasks.ts'
+import { Tasks } from '../core/ai/tasks.ts'
 
 type Outside = Exclude<ProviderId, 'local'>
-export type AiEvent = { kind: 'status' } | { kind: 'text' | 'stage'; job: string; text: string } | { kind: 'progress'; job: string; done: number; of: number }
+export type AiEvent = { kind: 'status' } | { kind: 'text' | 'stage'; job: string; text: string } | { kind: 'progress'; job: string; done: number; of: number } | { kind: 'web'; web: Web }
 
 export function createAi(core: () => Core, dir: string, memoryOnly: boolean, visit: (url: string) => void, send: (e: AiEvent) => void) {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -86,10 +87,12 @@ export function createAi(core: () => Core, dir: string, memoryOnly: boolean, vis
     addPaper: (pmid: string) => tasks.addPaper(pmid),
     openPaper: (pmid: string) => { if (/^\d+$/.test(pmid)) visit(`https://pubmed.ncbi.nlm.nih.gov/${pmid}/`) },
     draft: (id: string, o: Parameters<Tasks['draft']>[0]) => job(id, s => tasks.draft(o, s, (done, of) => send({ kind: 'progress', job: id, done, of }))),
-    question: (id: string, o: Parameters<Tasks['question']>[0]) => job(id, s => tasks.question(o, s, text => send({ kind: 'stage', job: id, text }))),
-    record: (q: Question, choice: number) => tasks.record(q, choice),
-    retract: (id: number) => tasks.retract(id),
-    openClaude: (prompt: string) => visit('https://claude.ai/new?q=' + encodeURIComponent(prompt.slice(0, 6000))),
+    topics: () => tasks.topics(),
+    reading: () => tasks.reading(),
+    findReading: (id: string) => job(id, s => tasks.findReading(s, (done, of) => send({ kind: 'progress', job: id, done, of }))),
+    dismissReading: (pmid: string) => tasks.dismissReading(pmid),
+    saveReading: (pmid: string) => tasks.saveReading(pmid),
+    scan: (id: string, o: Parameters<Tasks['scan']>[0]) => job(id, s => tasks.scan(o, s, text => send({ kind: 'stage', job: id, text }))),
   }
   return { api, stop: () => { for (const c of jobs.values()) c.abort(); local.stop() } }
 }

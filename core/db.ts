@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
 
 const V1 = `
 create table settings(key text primary key, value text not null);
@@ -20,7 +20,6 @@ create table cards(id integer primary key, note_id integer not null, ord integer
   suspended integer not null default 0, buried_until integer not null default 0, flag integer not null default 0, position integer not null default 0, unique(note_id, ord));
 create table reviews(id integer primary key, card_id integer not null, deck_id integer not null, rating integer not null, state integer not null, interval integer not null,
   last_interval integer not null, stability real not null default 0, difficulty real not null default 0, ms integer not null default 0, day integer not null);
-create table practice(id integer primary key, created integer not null, topic text not null, systems text not null default '', specialty text not null default '', level integer not null, choice integer not null, correct integer not null, question text not null, item_id integer, note_id integer);
 create index cards_due on cards(state, suspended, due_day);
 create index cards_deck on cards(deck_id);
 create index reviews_day on reviews(day);
@@ -31,6 +30,12 @@ create virtual table search using fts5(kind unindexed, ref unindexed, title, bod
 insert into decks(id, name) values (1, 'My cards');
 `
 const V2 = 'create table pages(system text primary key, text text not null, sources text not null, made integer not null);'
+const V3 = `
+drop table if exists practice;
+create table reading(pmid text primary key, topic text not null, known integer not null, system text not null default '', status text not null default 'new', paper text not null, found integer not null);
+create table portions(id integer primary key, review_id integer not null, item_id integer not null, spot text not null, part text not null, html text not null);
+create index portions_review on portions(review_id);
+`
 
 export class Db {
   sql: DatabaseSync
@@ -43,6 +48,7 @@ export class Db {
     if (v > SCHEMA_VERSION) throw new Error('This library was saved by a newer version of Attending.')
     if (v < 1) this.tx(() => { this.sql.exec(V1); this.sql.exec('pragma user_version=1') })
     if (v < 2) this.tx(() => { this.sql.exec(V2); this.sql.exec('pragma user_version=2') })
+    if (v < 3) this.tx(() => { this.sql.exec(V3); this.sql.exec('pragma user_version=3') })
   }
   private stmt(q: string) {
     let s = this.cache.get(q)

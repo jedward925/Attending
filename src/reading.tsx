@@ -1,0 +1,52 @@
+import { useState } from 'react'
+import { Check, FileText, RotateCcw, Search, Square, X } from 'lucide-react'
+import type { Suggestion } from '../core/ai/tasks.ts'
+import type { ItemSummary } from '../core/types.ts'
+import { systemName } from '../core/taxonomy.ts'
+import { ai, api, attempt, go, refresh, toast, useData } from './api.ts'
+import { hear, jobId, store } from './ai.tsx'
+import { PaperRow } from './learn.tsx'
+import { KindIcon, plural, Seg } from './ui.tsx'
+
+const finding = store({ job: '', done: 0, of: 1 })
+hear(e => { if (e.kind === 'progress' && e.job === finding.get().job) { finding.set({ done: e.done, of: e.of }); refresh() } })
+async function find() {
+  const job = jobId('reading')
+  finding.set({ job, done: 0, of: 1 })
+  const r = await attempt(ai.findReading(job))
+  finding.set({ job: '' }); refresh()
+  if (r) toast(r.found ? `Found ${plural(r.found, 'article')}` : 'Nothing new this time. The next search moves on to other topics.')
+}
+export const swapTag = (tags: string[], from: string, to: string) => [...new Set([...tags.filter(t => t !== from), to])]
+
+export function ReadingPage() {
+  const [tab, setTab] = useState<'new' | 'to-read' | 'read'>('new')
+  const [list] = useData(() => ai.reading(), []), [items] = useData(() => api.items({}), []), f = finding.use()
+  if (!list || !items) return null
+  const of = (t: string) => items.filter(i => i.tags.includes(t))
+  const mine = tab === 'new' ? [] : of(tab)
+  const move = (i: ItemSummary, from: string, to: string) => attempt(async () => { await api.saveItem({ id: i.id, tags: swapTag(i.tags, from, to) }); refresh(); toast(to === 'read' ? 'Marked as read' : 'Moved back to your reading list') })
+  return (
+    <div className="page-body"><div className="row apart head"><h1>Recommended reading</h1><Seg label="Show" value={tab} onChange={setTab} options={[['new', 'Suggested'], ['to-read', `To read${of('to-read').length ? ` (${of('to-read').length})` : ''}`], ['read', 'Read']]} /></div>
+      {tab === 'new' ? <>
+        <div className="row wrap">{f.job ? <><button onClick={() => ai.cancel(f.job)}><Square size={13} />Stop</button><progress value={f.done} max={f.of} aria-label="Finding articles" /><span className="quiet">Searching topic {Math.min(f.done + 1, f.of)} of {f.of}</span></> : <button className="primary" onClick={find}><Search size={15} />{list.length ? 'Find more articles' : 'Find articles'}</button>}</div>
+        <p className="quiet small">Searches PubMed for recent guidelines, reviews and trials, leading journals first. Only the names of topics are sent, never your notes. Each search covers the next few topics.</p>
+        <Group title="Topics in your notes" list={list.filter(x => x.known)} />
+        <Group title="Topics you have not studied yet" list={list.filter(x => !x.known)} />
+      </> : <div className="list">{mine.map(i => <div className="entry-row" key={i.id}><button onClick={() => go('item/' + i.id)}><KindIcon kind={i.kind} size={19} /><span><b>{i.title || 'Untitled'}</b><small>{i.systems.map(systemName).join(', ')}{i.files > 0 && <> <FileText size={12} aria-label="Has PDF" /></>}</small></span></button>{tab === 'to-read' ? <button className="mark" onClick={() => move(i, 'to-read', 'read')}><Check size={15} />Mark as read</button> : <button className="mark" onClick={() => move(i, 'read', 'to-read')}><RotateCcw size={14} />Read again</button>}</div>)}
+        {!mine.length && <p className="quiet">{tab === 'to-read' ? 'Articles you save from the suggestions wait here.' : 'Articles and cases you mark as read show up here.'}</p>}</div>}
+    </div>
+  )
+}
+
+function Group({ title, list }: { title: string; list: Suggestion[] }) {
+  const [busy, setBusy] = useState('')
+  if (!list.length) return null
+  const save = async (x: Suggestion) => { setBusy(x.paper.pmid); const r = await attempt(ai.saveReading(x.paper.pmid)); setBusy(''); if (r) { refresh(); toast(r.full ? 'Saved with its full text' : 'Saved with its abstract', { label: 'Open', run: () => go('item/' + r.id) }) } }
+  const drop = (x: Suggestion) => attempt(async () => { await ai.dismissReading(x.paper.pmid); refresh() })
+  const topics = [...new Set(list.map(x => x.topic))]
+  return (
+    <section className="reading"><h2>{title}</h2>{topics.map(t => { const l = list.filter(x => x.topic === t); return (
+      <div key={t}><h3>{t}{l[0].system && <small>{systemName(l[0].system)}</small>}</h3><div className="papers">{l.map(x => <PaperRow key={x.paper.pmid} p={x.paper}><button className="primary" disabled={!!busy} onClick={() => save(x)}>{busy === x.paper.pmid ? 'Saving…' : 'Save to read'}</button><button onClick={() => drop(x)}><X size={14} />Not interested</button></PaperRow>)}</div></div>) })}</section>
+  )
+}

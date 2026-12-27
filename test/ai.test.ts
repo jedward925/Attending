@@ -3,11 +3,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { Core } from '../core/core.ts'
-import { chunk, proof, quoted, Tasks } from '../core/ai/tasks.ts'
+import { chunk, linesOf, proof, quoted, Tasks } from '../core/ai/tasks.ts'
 import { LocalModel } from '../core/ai/local.ts'
 import { checkBase, listModels, parseJson, parseList, remote, runaway, type Request } from '../core/ai/providers.ts'
 import { parseFull, parsePapers, PubMed } from '../core/pubmed.ts'
-import { FULL, PAPERS, start } from '../scripts/fake-model.ts'
+import { ANSWER, FULL, PAPERS, start } from '../scripts/fake-model.ts'
+import { answerParts } from '../core/ai/answer.ts'
 
 let dir: string, core: Core, fake: Awaited<ReturnType<typeof start>>, tasks: Tasks
 const seen: Request[] = []
@@ -64,26 +65,6 @@ test('answers come from the library with only real passage numbers', async () =>
   expect(none.sources).toEqual([])
   expect(seen[1].system).toContain('has nothing on this question')
 })
-test('practice questions are checked, scored and turned into drafts when missed', async () => {
-  const q = await tasks.question({ system: 'cardiovascular', level: 3, avoid: [] }, signal, () => {})
-  expect(q.options[q.correct].text).toBe('Intravenous loop diuretic')
-  expect(q.options.length).toBe(5)
-  expect(q.point).toBe('A warm and wet patient with heart failure needs a loop diuretic first.')
-  expect(seen[0].system).toContain('Senior resident')
-  expect(tasks.record(q, q.correct).drafted).toBe(false)
-  const miss = tasks.record(q, (q.correct + 1) % 5)
-  expect(miss.drafted).toBe(true)
-  expect(core.api.drafts().length).toBe(1)
-  expect(core.api.practiceLog().map(p => p.ok)).toEqual([0, 1])
-  tasks.retract(miss.id)
-  expect(core.api.drafts().length + core.api.practiceLog().length).toBe(1)
-})
-test('a question whose answer does not hold up is never shown', async () => {
-  let n = 0
-  const bad = new Tasks(() => core, async r => { n++; return /checking an exam/.test(r.system) ? '{"reasoning":"","answer":"none"}' : remote('custom', 'good-key', fake.url, 'fake-large', r) }, new PubMed(fake.url))
-  await expect(bad.question({ level: 2, avoid: [] }, signal, () => {})).rejects.toThrow(/none was shown/)
-  expect(n).toBe(6)
-})
 test('a cut-off list keeps the cards that were finished', () => {
   expect(parseList('{"cards":[{"front":"a {b} \\"c\\"","n":1},{"front":"d","n":2},{"front":"cut')).toEqual([{ front: 'a {b} "c"', n: 1 }, { front: 'd', n: 2 }])
   expect(parseList('no')).toEqual([])
@@ -108,16 +89,6 @@ require('node:http').createServer((q, s) => {
 `, { mode: 0o755 })
   const local = new LocalModel(ai)
   try { expect(await local.complete('e4b', { system: '', prompt: '', maxTokens: 50, schema: {}, signal })).toBe('{"ok":true}') } finally { local.stop() }
-})
-test('a question with two defensible answers is rejected', async () => {
-  const two = new Tasks(() => core, async r => { const t = await remote('custom', 'good-key', fake.url, 'fake-large', r); return /checking an exam/.test(r.system) ? JSON.stringify({ ...JSON.parse(t), defensible: ['A', 'B'] }) : t }, new PubMed(fake.url))
-  await expect(two.question({ level: 2, avoid: [] }, signal, () => {})).rejects.toThrow(/none was shown/)
-})
-test('a question whose explanation contradicts the case or states a false fact is rejected', async () => {
-  for (const flaw of [{ findings: [{ text_says: 'warm and wet', case_says: 'warm and dry', clash: true }], errors: [] }, { findings: [], errors: [{ statement: 'x', truth: 'y' }] }]) {
-    const t = new Tasks(() => core, async r => /proofreading/.test(r.system) ? JSON.stringify(flaw) : remote('custom', 'good-key', fake.url, 'fake-large', r), new PubMed(fake.url))
-    await expect(t.question({ level: 2, avoid: [] }, signal, () => {})).rejects.toThrow(/none was shown/)
-  }
 })
 test('outside services: bad keys, unsafe addresses and stops are explained', async () => {
   expect(await listModels('custom', 'good-key', fake.url)).toEqual(['fake-large', 'fake-small'])
@@ -176,4 +147,47 @@ test('the web connects entries, their cards, links and shared ideas', () => {
   expect(g.edges.find(e => e.kind === 'shared')).toMatchObject({ why: expect.stringMatching(/hepatorenal|terlipressin|albumin/) })
   core.library.trash(b, true)
   expect(core.api.graph().nodes.some(n => n.id === `i:${b}`)).toBe(false)
+})
+test('an OpenEvidence answer is split into passages, headings and references', () => {
+  const { parts, refs } = answerParts(ANSWER)
+  expect(parts.map(p => [p.heading, p.refs])).toEqual([['Bottom line', ['1']], ['Bottom line', ['1', '2']], ['Monitoring', []]])
+  expect(parts[1].html).toBe('<ul><li><p>Add <strong>acetazolamide</strong> 500 mg daily for three days when congestion in acute heart failure persists [1-2].</p></li></ul>')
+  expect(refs['2']).toContain('Sample Society')
+  expect(answerParts('<img src=x onerror=alert(1)> is not markup here').parts[0].html).toContain('&lt;img')
+  expect(answerParts('   ').parts).toEqual([])
+})
+test('an answer is compared with the pages it belongs to, and nothing is saved on its own', async () => {
+  const id = entry(), before = JSON.stringify(core.library.get(id).sections)
+  const r = await tasks.scan({ text: ANSWER, question: 'How is congestion treated in heart failure?', level: 2 }, signal, () => {})
+  expect(r.additions).toEqual([{ part: 1, itemId: id, title: 'Acute heart failure', spot: '', heading: 'Opening text', differs: true }])
+  expect(r.differs).toEqual([1])
+  expect(r.near[1][0]).toEqual({ itemId: id, title: 'Acute heart failure', text: expect.stringContaining('Loop diuretics relieve congestion') })
+  expect(r.cards.length).toBe(2)
+  expect(r.cards.every(c => c.quote.length > 12)).toBe(true)
+  expect(JSON.stringify(core.library.get(id).sections)).toBe(before)
+  expect(core.api.drafts().length + core.api.browse('').total).toBe(0)
+  core.api.insert(id, r.additions[0].spot, '<blockquote><p>New</p></blockquote>')
+  expect(core.library.get(id).sections[0].html).toMatch(/instructions\.<\/p><blockquote><p>New<\/p><\/blockquote>$/)
+  await expect(tasks.scan({ text: 'short', question: '', level: 2 }, signal, () => {})).rejects.toThrow(/not enough text/)
+})
+test('each line of a note keeps the lines above it for comparison', () => {
+  expect(linesOf('<h2>Anticoagulation:</h2><ul><li><p>Rivaroxaban</p><ul><li><p>21 day load</p></li></ul></li><li><p>Apixaban</p></li></ul><p>After</p>')).toEqual(['Anticoagulation > Rivaroxaban', 'Anticoagulation > Rivaroxaban > 21 day load', 'Anticoagulation > Apixaban', 'Anticoagulation > After'])
+})
+test('reading suggestions cover known and new topics, are never repeated, and never send notes', async () => {
+  entry()
+  core.library.create('note', { title: 'Celiac Disease', systems: ['gastrointestinal'], tags: ['to-write'] })
+  const t = tasks.topics()
+  expect(t.known.map(x => x.topic)).toEqual(['Acute heart failure'])
+  expect(t.fresh[0].topic).toBe('Celiac Disease')
+  expect(t.fresh.length).toBeGreaterThan(80)
+  const r = await tasks.findReading(signal, () => {}), list = tasks.reading()
+  expect(r.found).toBe(list.length)
+  expect(list.map(x => x.paper.pmid).sort()).toEqual(['111', '222'])
+  expect(list[0].known).toBe(true)
+  expect(fake.sent().join('')).not.toMatch(/Loop\+diuretics|potassium/i)
+  tasks.dismissReading('111')
+  const saved = await tasks.saveReading('222')
+  expect(core.library.get(saved.id).tags).toEqual(['to-read'])
+  expect(tasks.reading()).toEqual([])
+  expect((await tasks.findReading(signal, () => {})).found).toBe(0)
 })

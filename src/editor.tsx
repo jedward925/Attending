@@ -1,14 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
-import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react'
+import { EditorContent, Mark, useEditor, useEditorState, type Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { TableKit } from '@tiptap/extension-table'
 import Image from '@tiptap/extension-image'
 import Highlight from '@tiptap/extension-highlight'
 import Placeholder from '@tiptap/extension-placeholder'
-import { Bold, Heading, Highlighter, ImageIcon, Italic, Link2, List, ListOrdered, Quote, Table as TableIcon, Underline, EyeOff, Rows3, Columns3, Trash2 } from 'lucide-react'
+import { Details, DetailsContent, DetailsSummary } from '@tiptap/extension-details'
+import { Bold, ChevronRight, Heading, Highlighter, ImageIcon, Italic, Link2, List, ListOrdered, Palette, Quote, Table as TableIcon, Underline, EyeOff, Rows3, Columns3, Trash2 } from 'lucide-react'
 import { api, attempt } from './api.ts'
 import { clean, Dialog, KindIcon } from './ui.tsx'
 import type { ItemKind } from '../core/types.ts'
+
+const INKS = ['red', 'pink', 'orange'] as const
+const Ink = Mark.create({
+  name: 'ink',
+  addAttributes: () => ({ tone: { default: 'red', parseHTML: el => INKS.find(t => t === el.getAttribute('data-ink')) ?? 'red', renderHTML: a => ({ 'data-ink': a.tone }) } }),
+  parseHTML: () => [{ tag: 'span[data-ink]' }],
+  renderHTML: ({ HTMLAttributes }) => ['span', HTMLAttributes, 0],
+})
 
 export async function storeImage(f: File) { return attempt(async () => api.saveImage(new Uint8Array(await f.arrayBuffer()), f.type)) }
 
@@ -28,7 +37,7 @@ export function RichText({ html, onChange, placeholder, label, cloze, autoFocus,
   const [linking, setLinking] = useState(false)
   const last = useRef(html)
   const ed = useEditor({
-    extensions: [StarterKit.configure({ link: { openOnClick: false, autolink: true, isAllowedUri: u => /^(https?:|mailto:|#\/)/i.test(u) } }), TableKit.configure({ table: { resizable: false } }), Image, Highlight, Placeholder.configure({ placeholder: placeholder ?? '' })],
+    extensions: [StarterKit.configure({ link: { openOnClick: false, autolink: true, isAllowedUri: u => /^(https?:|mailto:|#\/)/i.test(u) } }), TableKit.configure({ table: { resizable: false } }), Image, Highlight, Ink, Details.configure({ HTMLAttributes: { class: 'toggle' } }), DetailsSummary, DetailsContent, Placeholder.configure({ placeholder: placeholder ?? '' })],
     content: clean(html), autofocus: autoFocus ? 'end' : false,
     editorProps: {
       attributes: { 'aria-label': label, role: 'textbox', 'aria-multiline': 'true', class: 'html' },
@@ -52,7 +61,7 @@ export function RichText({ html, onChange, placeholder, label, cloze, autoFocus,
 
 function Bar({ ed, cloze, onLink }: { ed: Editor; cloze?: boolean; onLink: () => void }) {
   const file = useRef<HTMLInputElement>(null)
-  const s = useEditorState({ editor: ed, selector: ({ editor: e }) => ({ b: e.isActive('bold'), i: e.isActive('italic'), u: e.isActive('underline'), h: e.isActive('highlight'), hd: e.isActive('heading'), ul: e.isActive('bulletList'), ol: e.isActive('orderedList'), q: e.isActive('blockquote'), t: e.isActive('table'), sel: !e.state.selection.empty }) })
+  const s = useEditorState({ editor: ed, selector: ({ editor: e }) => ({ b: e.isActive('bold'), i: e.isActive('italic'), u: e.isActive('underline'), h: e.isActive('highlight'), hd: e.isActive('heading'), ul: e.isActive('bulletList'), ol: e.isActive('orderedList'), q: e.isActive('blockquote'), k: e.getAttributes('ink').tone as string | undefined, d: e.isActive('details'), t: e.isActive('table'), sel: !e.state.selection.empty }) })
   const B = ({ on, label, run, children, off }: { on?: boolean; label: string; run: () => void; children: React.ReactNode; off?: boolean }) => <button type="button" className="tool" tabIndex={-1} aria-label={label} title={label} aria-pressed={on} disabled={off} onMouseDown={e => e.preventDefault()} onClick={run}>{children}</button>
   const c = () => ed.chain().focus()
   return (
@@ -62,10 +71,12 @@ function Bar({ ed, cloze, onLink }: { ed: Editor; cloze?: boolean; onLink: () =>
       <B on={s.i} label="Italic" run={() => c().toggleItalic().run()}><Italic size={15} /></B>
       <B on={s.u} label="Underline" run={() => c().toggleUnderline().run()}><Underline size={15} /></B>
       <B on={s.h} label="Highlight" run={() => c().toggleHighlight().run()}><Highlighter size={15} /></B>
+      <B on={!!s.k} label={s.k === 'orange' ? 'Remove text color' : 'Text color: red, pink, orange'} run={() => { const next = INKS[s.k ? INKS.indexOf(s.k as 'red') + 1 : 0]; next ? c().setMark('ink', { tone: next }).run() : c().unsetMark('ink').run() }}><Palette size={15} /></B>
       <B on={s.hd} label="Heading" run={() => c().toggleHeading({ level: 3 }).run()}><Heading size={15} /></B>
       <B on={s.ul} label="Bulleted list" run={() => c().toggleBulletList().run()}><List size={15} /></B>
       <B on={s.ol} label="Numbered list" run={() => c().toggleOrderedList().run()}><ListOrdered size={15} /></B>
       <B on={s.q} label="Quote" run={() => c().toggleBlockquote().run()}><Quote size={15} /></B>
+      <B on={s.d} label="Toggle" run={() => s.d ? c().unsetDetails().run() : c().setDetails().run()}><ChevronRight size={15} /></B>
       <B label="Link to an entry or website" run={onLink}><Link2 size={15} /></B>
       <B label="Add image" run={() => file.current?.click()}><ImageIcon size={15} /></B>
       {s.t ? <><B label="Add row" run={() => c().addRowAfter().run()}><Rows3 size={15} /></B><B label="Add column" run={() => c().addColumnAfter().run()}><Columns3 size={15} /></B><B label="Delete table" run={() => c().deleteTable().run()}><Trash2 size={15} /></B></>

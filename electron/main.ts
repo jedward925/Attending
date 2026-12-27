@@ -1,8 +1,9 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, protocol, shell } from 'electron'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, extname, join, normalize } from 'node:path'
 import { Core } from '../core/core.ts'
-import { createAi } from './ai.ts'
+import { createAi, type AiEvent } from './ai.ts'
+import { createWeb } from './oe.ts'
 
 const HIDDEN = process.env.ATTENDING_HIDDEN === '1'
 const ORIGIN = 'attending://app'
@@ -18,6 +19,8 @@ const visit = (url: string) => { if (HIDDEN) console.log('would open', url.slice
 let core: Core
 let ai: ReturnType<typeof createAi>
 let win: BrowserWindow | null = null
+const send = (e: AiEvent) => { if (win && !win.isDestroyed()) win.webContents.send('ai', e) }
+const web = createWeb(() => win, HIDDEN, visit, state => send({ kind: 'web', web: state }))
 
 function serve(request: Request): Response {
   const url = new URL(request.url)
@@ -37,7 +40,7 @@ function openWindow() {
     webPreferences: { preload: join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: !HIDDEN },
   })
   win.once('ready-to-show', () => { if (!HIDDEN) win?.show() })
-  win.on('closed', () => { win = null })
+  win.on('closed', () => { web.drop(); win = null })
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) visit(url); return { action: 'deny' } })
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(ORIGIN + '/')) { e.preventDefault(); if (/^https?:/i.test(url)) visit(url) } })
   win.webContents.session.setPermissionRequestHandler((_, permission, ok) => ok(permission === 'clipboard-sanitized-write'))
@@ -60,6 +63,14 @@ const native: Record<string, (...a: any[]) => unknown> = {
     const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory', 'createDirectory'], buttonLabel: 'Use this folder' })
     return r.canceled ? null : r.filePaths[0]
   },
+  ...web.api,
+  savePdf: async (name: string) => {
+    const file = name.replace(/[^\p{L}\p{N} ,()-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) || 'Review'
+    const to = HIDDEN ? join(process.env.ATTENDING_DIR ?? app.getPath('temp'), file + '.pdf') : (await dialog.showSaveDialog(win!, { defaultPath: join(app.getPath('documents'), file + '.pdf'), filters: [{ name: 'PDF', extensions: ['pdf'] }] })).filePath
+    if (!to) return ''
+    writeFileSync(to, await win!.webContents.printToPDF({ pageSize: 'Letter', printBackground: true, margins: { top: 0.6, bottom: 0.6, left: 0.6, right: 0.6 } }))
+    return to
+  },
 }
 
 function handle(channel: string, table: () => Record<string, (...a: any[]) => unknown>) {
@@ -75,7 +86,7 @@ function handle(channel: string, table: () => Record<string, (...a: any[]) => un
 }
 
 function menu() {
-  const send = (cmd: string) => () => win?.webContents.send('menu', cmd)
+  const send = (cmd: string) => () => { win?.webContents.focus(); win?.webContents.send('menu', cmd) }
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'Attending', submenu: [{ role: 'about' }, { type: 'separator' }, { label: 'Settings…', accelerator: 'Cmd+,', click: send('settings') }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] },
     { label: 'File', submenu: [{ label: 'New card', accelerator: 'Cmd+N', click: send('card') }, { label: 'New library entry', accelerator: 'Cmd+Shift+N', click: send('entry') }, { label: 'Search everything', accelerator: 'Cmd+K', click: send('search') }, { type: 'separator' }, { role: 'close' }] },
@@ -98,7 +109,7 @@ else {
     protocol.handle('attending', serve)
     nativeTheme.themeSource = core.settings().theme
     handle('api', () => core.api)
-    ai = createAi(() => core, process.env.ATTENDING_AI ?? join(app.getPath('userData'), process.env.ATTENDING_DIR ? '../AI' : 'AI'), HIDDEN, visit, e => win?.webContents.send('ai', e))
+    ai = createAi(() => core, process.env.ATTENDING_AI ?? join(app.getPath('userData'), process.env.ATTENDING_DIR ? '../AI' : 'AI'), HIDDEN, visit, send)
     handle('native', () => native)
     handle('ai', () => ai.api)
     menu()

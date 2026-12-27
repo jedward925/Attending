@@ -27,7 +27,7 @@ export async function importPdfs(files: File[], preset = {}) {
 
 export function NewEntry({ onClose, preset }: { onClose: () => void; preset?: object }) {
   const make = async (k: ItemKind) => { const id = await attempt(api.createItem(k, preset)); if (id) { onClose(); refresh(); go('item/' + id) } }
-  return <Dialog title="New entry" onClose={onClose}><div className="kinds">{KINDS.map(k => <button key={k.id} onClick={() => make(k.id)}><KindIcon kind={k.id} size={22} /><b>{k.name}</b><span>{k.blurb}</span></button>)}</div></Dialog>
+  return <Dialog title="New entry" onClose={onClose}><div className="kinds">{KINDS.filter(k => k.id !== 'review').map(k => <button key={k.id} onClick={() => make(k.id)}><KindIcon kind={k.id} size={22} /><b>{k.name}</b><span>{k.blurb}</span></button>)}</div></Dialog>
 }
 
 export function LibraryPage({ q, group, setGroup, onNew }: { q: URLSearchParams; group: 'system' | 'specialty'; setGroup: (g: 'system' | 'specialty') => void; onNew: (preset?: object) => void }) {

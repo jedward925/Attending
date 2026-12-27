@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Api } from '../core/core.ts'
 import type { AiApi, AiEvent } from '../electron/ai.ts'
+import type { Web } from '../electron/oe.ts'
 
 type Reply = { value?: any; error?: string }
 declare global { interface Window { bridge: { call(m: string, a: unknown[]): Promise<Reply>; native(m: string, a: unknown[]): Promise<Reply>; ai(m: string, a: unknown[]): Promise<Reply>; onAi(fn: (e: AiEvent) => void): void; onMenu(fn: (cmd: string) => void): void } } }
@@ -14,6 +15,10 @@ export const native = {
   openFolder: () => window.bridge.native('openFolder', []).then(unwrap),
   theme: (t: string) => window.bridge.native('theme', [t]).then(unwrap),
   pickFolder: () => window.bridge.native('pickFolder', []).then(unwrap) as Promise<string | null>,
+  webPlace: (b: { x: number; y: number; width: number; height: number } | null) => window.bridge.native('webPlace', [b]).then(unwrap) as Promise<Web>,
+  webGo: (to: 'back' | 'forward' | 'reload' | 'home' | 'browser') => window.bridge.native('webGo', [to]).then(unwrap) as Promise<void>,
+  copied: () => window.bridge.native('copied', []).then(unwrap) as Promise<string>,
+  savePdf: (name: string) => window.bridge.native('savePdf', [name]).then(unwrap) as Promise<string>,
 }
 
 const listeners = new Set<() => void>()

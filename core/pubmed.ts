@@ -31,13 +31,15 @@ const FILTER: Record<Kind, string> = {
   guideline: ' AND (guideline[pt] OR practice guideline[pt] OR consensus development conference[pt] OR consensus statement[ti] OR guideline*[ti])',
   trial: ' AND randomized controlled trial[pt]', any: '',
 }
+const LEADING = ['N Engl J Med', 'JAMA', 'Lancet', 'BMJ', 'Ann Intern Med', 'JAMA Intern Med', 'Am Fam Physician', 'Cleve Clin J Med', 'Mayo Clin Proc', 'Am J Med', 'Med Clin North Am', 'NEJM Evid', 'JAMA Netw Open', 'Circulation', 'J Am Coll Cardiol', 'Eur Heart J', 'JAMA Cardiol', 'Chest', 'Am J Respir Crit Care Med', 'Lancet Respir Med', 'Thorax', 'Crit Care Med', 'Intensive Care Med', 'Gastroenterology', 'Am J Gastroenterol', 'Gut', 'Hepatology', 'J Hepatol', 'Clin Gastroenterol Hepatol', 'Lancet Gastroenterol Hepatol', 'Am J Kidney Dis', 'J Am Soc Nephrol', 'Clin J Am Soc Nephrol', 'Kidney Int', 'Diabetes Care', 'J Clin Endocrinol Metab', 'Lancet Diabetes Endocrinol', 'Thyroid', 'Blood', 'Blood Adv', 'J Thromb Haemost', 'Lancet Haematol', 'J Clin Oncol', 'Clin Infect Dis', 'Lancet Infect Dis', 'Arthritis Rheumatol', 'Ann Rheum Dis', 'Lancet Rheumatol', 'Neurology', 'Stroke', 'JAMA Neurol', 'Lancet Neurol', 'JAMA Dermatol', 'J Am Acad Dermatol', 'Obstet Gynecol', 'JAMA Psychiatry', 'Am J Psychiatry', 'J Hosp Med', 'J Gen Intern Med']
 export class PubMed {
   private known = new Map<string, Paper>()
   private last = 0
-  constructor(private base = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils') {}
+  private gap: number
+  constructor(private base = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils') { this.gap = base.startsWith('http://127.0.0.1') ? 0 : 380 }
   private async get(tool: string, q: Record<string, string>, signal?: AbortSignal): Promise<string> {
-    const wait = this.last + 380 - Date.now()
-    this.last = Math.max(Date.now(), this.last + 380)
+    const wait = this.last + this.gap - Date.now()
+    this.last = Math.max(Date.now(), this.last + this.gap)
     if (wait > 0) await new Promise(r => setTimeout(r, wait))
     const limit = AbortSignal.timeout(20000)
     try {
@@ -54,6 +56,18 @@ export class PubMed {
     const q = query.replace(/[[\]"]/g, ' ').trim()
     if (!q) return []
     const term = `(${q})${FILTER[kind]} AND hasabstract AND english[la] NOT retracted publication[pt]${kind === 'any' ? '' : ' AND ("last 12 years"[dp])'}`
+    return this.find(term, max, signal)
+  }
+  async recommend(topic: string, max: number, signal?: AbortSignal): Promise<Paper[]> {
+    const words = topic.replace(/[^\p{L}\p{N} -]+/gu, ' ').split(/[\s-]+/).filter(w => w.length > 1 && !/^(and|or|not|the|of|in|on|with|for|to|a|an)$/i.test(w)).slice(0, 5)
+    if (!words.length) return []
+    const term = `(${words.map(w => `${w}[ti]`).join(' AND ')})${FILTER.best} AND hasabstract AND english[la] AND "last 5 years"[dp] NOT retracted publication[pt] NOT ((child*[ti] OR pediatric*[ti] OR paediatric*[ti] OR infant*[ti] OR neonat*[ti]) NOT adult*[ti]) NOT ((child[mh] OR infant[mh]) NOT adult[mh])`
+    const first = await this.find(`${term} AND (${LEADING.map(j => `"${j}"[ta]`).join(' OR ')})`, max, signal)
+    if (first.length >= 2) return first
+    const seen = new Set(first.map(p => p.pmid))
+    return [...first, ...(await this.find(term, max, signal)).filter(p => !seen.has(p.pmid))]
+  }
+  private async find(term: string, max: number, signal?: AbortSignal): Promise<Paper[]> {
     const found = JSON.parse(await this.get('esearch', { db: 'pubmed', retmode: 'json', sort: 'relevance', retmax: String(max), term }, signal)).esearchresult?.idlist as string[] | undefined
     if (!found?.length) return []
     const papers = parsePapers(await this.get('efetch', { db: 'pubmed', retmode: 'xml', id: found.join(',') }, signal))

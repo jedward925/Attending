@@ -49,7 +49,7 @@ export function graph(db: Db, cards: Cards, now = Date.now()): Graph {
     const systems = db.all('select system s from item_systems where item_id=?', i.id).map(r => r.s as string)
     own.set(i.id, systems)
     place({ id: 'i:' + i.id, kind: 'entry', ref: i.id, label: i.title || 'Untitled', itemKind: i.kind, systems })
-    docs.push({ id: 'i:' + i.id, title: i.title, text: [i.topic, ...JSON.parse(i.sections).filter((s: { key: string }) => s.key !== 'fulltext').map((s: { html: string }) => strip(s.html)), branches(JSON.parse(i.tree))].join(' ').slice(0, 12000) })
+    if (i.kind !== 'review') docs.push({ id: 'i:' + i.id, title: i.title, text: [i.topic, ...JSON.parse(i.sections).filter((s: { key: string }) => s.key !== 'fulltext').map((s: { html: string }) => strip(s.html)), branches(JSON.parse(i.tree))].join(' ').slice(0, 12000) })
   }
   for (const l of db.all('select from_id a, to_id b from links')) if (own.has(l.a) && own.has(l.b)) edges.push({ a: 'i:' + l.a, b: 'i:' + l.b, kind: 'link', why: 'You linked these' })
   const tags = new Map<number, string[]>()
