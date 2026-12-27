@@ -1,5 +1,5 @@
 import type { Db } from './db.ts'
-import type { FileRow, Fill, FillLine, Item, ItemKind, ItemPatch, ItemSummary, Section, TreeNode } from './types.ts'
+import type { FileRow, Fill, FillLine, Item, ItemKind, ItemPatch, ItemSummary, Section, Source, TreeNode } from './types.ts'
 import { kindOf } from './taxonomy.ts'
 import { strip, tagList, tagText } from './util.ts'
 import { studyOf, type Study } from './studies.ts'
@@ -98,10 +98,27 @@ export class Library {
       this.index(id)
     })
   }
+  mark(id: number, title: string) { this.db.run(`update items set source=json_set(source, '$.clip', ?) where id=?`, title, id) }
+  clipped(): number[] { return this.db.all(`select id from items where trashed=0 and json_extract(source, '$.clip') is not null order by id`).map(r => r.id) }
+  addPart(id: number, part: Section) {
+    const it = this.row(this.db.get('select * from items where id=?', id))
+    if (it.sections.some(s => s.key === part.key && !blank(s.html))) return
+    this.db.run('update items set sections=? where id=?', JSON.stringify([...it.sections.filter(s => s.key !== part.key), part]), id)
+    this.index(id)
+  }
+  learned(id: number, p: { title?: string; source: Partial<Source>; systems: string[]; specialty: string }) {
+    const it = this.row(this.db.get('select * from items where id=?', id)), { clip = '', ...old } = it.source
+    this.db.tx(() => {
+      this.db.run('update items set title=?, source=?, specialty=? where id=?', p.title && (it.title === clip || !it.title) ? p.title : it.title, JSON.stringify({ ...p.source, ...Object.fromEntries(Object.entries(old).filter(([k, v]) => v && !(k in p.source && ['authors', 'journal', 'year'].includes(k)))), ...(old.study !== undefined ? { study: old.study } : {}) }), it.specialty || p.specialty, id)
+      if (!it.systems.length) for (const s of p.systems) this.db.run('insert or ignore into item_systems(item_id, system) values(?,?)', id, s)
+      this.index(id)
+    })
+  }
   retype(id: number, kind: ItemKind) {
     const it = this.row(this.db.get('select * from items where id=?', id))
-    if (it.kind === kind || it.sections.some(s => !blank(s.html))) return
-    this.db.run('update items set kind=?, sections=? where id=?', kind, JSON.stringify(kindOf(kind).sections()), id)
+    const text = it.sections.filter(s => s.key === 'abstract' || s.key === 'fulltext')
+    if (it.kind === kind || it.sections.some(s => !blank(s.html) && !text.includes(s))) return
+    this.db.run('update items set kind=?, sections=? where id=?', kind, JSON.stringify([...kindOf(kind).sections(), ...text]), id)
     this.index(id)
   }
   save(i: ItemPatch) {
@@ -137,7 +154,7 @@ export class Library {
     for (const m of html.matchAll(/href="#\/item\/(\d+)"/g)) if (+m[1] !== id) this.db.run('insert or ignore into links(from_id, to_id) values(?,?)', id, +m[1])
     if (it.trashed) return
     const files = this.db.all('select name, text from files where item_id=?', id)
-    this.db.run(`insert into search(kind, ref, title, body) values('item', ?, ?, ?)`, id, it.title, [it.topic, it.tags.join(' ').replace(/[_:]+/g, ' '), strip(html), treeText(it.tree), Object.values(it.source).join(' '), ...files.map(f => f.name + ' ' + f.text)].join(' '))
+    this.db.run(`insert into search(kind, ref, title, body) values('item', ?, ?, ?)`, id, it.title, [it.topic, it.tags.join(' ').replace(/[_:]+/g, ' '), strip(html), treeText(it.tree), Object.entries(it.source).filter(([k]) => k !== 'clip').map(x => x[1]).join(' '), ...files.map(f => f.name + ' ' + f.text)].join(' '))
   }
   list(f: { kind?: ItemKind | 'papers'; system?: string; specialty?: string; trashed?: boolean; sort?: 'modified' | 'title' } = {}): ItemSummary[] {
     const where = [f.trashed ? 'i.trashed>0' : 'i.trashed=0'], a: any[] = []

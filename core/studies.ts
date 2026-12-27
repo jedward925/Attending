@@ -18,6 +18,7 @@ export const GROUPS: { id: string; name: string; types: (Study | '')[] }[] = [
   { id: 'none', name: 'No type yet', types: [''] },
 ]
 
+export const CASE = /C\s*a\s*s\s*e\s+\d+\s*-\s*20\d\d|C\s*a\s*s\s*e\s*R\s*e\s*c\s*o\s*r\s*d\s*s\s+o\s*f|P\s*r\s*e\s*s\s*e\s*n\s*t\s*a\s*t\s*i\s*o\s*n\s+o\s*f\s+C\s*a\s*s\s*e|\bCase Report\b/
 export function studyOf(p: { kind?: ItemKind; title: string; types?: string[]; text?: string }): Study | '' {
   const types = (p.types ?? []).join('; '), text = (p.text ?? '').replace(/\s+/g, ' '), top = `${p.title}. ${text.slice(0, 300)}`
   if (p.kind === 'case') return 'case'

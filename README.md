@@ -10,7 +10,8 @@ A free Mac app for learning medicine. Your notes, diagnostic schemas, illness sc
 - **Sorted by type.** Articles and cases are grouped into review articles, case records and case series, and research, with randomized trials, systematic reviews and meta-analyses apart. The type comes from PubMed or the first page of the paper, and you can change it.
 - **In short.** A paper you have marked as read opens with up to three lines that remind you what was in it, each linked to its page.
 - **Related entries.** A case or article shows your notes on the same subject, and a note shows related cases and articles beside it.
-- **Drafted cards.** The model reads an entry, a PDF or a selected passage and proposes cards. Each one has to quote a sentence from the source. Nothing is studied until you approve it.
+- **Save from Chrome.** A button in Google Chrome saves the article you are reading, with its PDF when your access allows it. Built for NEJM, JAMA, The Lancet and PubMed, and it saves what it can find on other sites. An article saved while the app is closed is added the next time it opens.
+- **Drafted cards.** The model reads an entry, a PDF or a selected passage and proposes cards that teach the topic: when to suspect a condition, how to confirm it, what to do first and why. Cards about what happened to one patient, or about a study's design and statistics, are left out. Each card has to quote a sentence from the source and pass a second check against it. Nothing is studied until you approve it.
 - **Review synthesis.** Pick a topic or an organ system and the app gathers the matching portions of your notes, sorted by theme. Choose which to keep and they become one review page. Your words are copied exactly, each portion links to its note, and the page offers to update when a note changes. Review pages can be saved as PDFs.
 - **Recommended reading.** Recent guidelines, reviews and trials from NEJM, JAMA and The Lancet, and from other journals only when those three have nothing new, for the topics in your notes, and for common internal medicine topics you have not studied yet. Only topic names are sent.
 - **Learn.** A lesson on any topic, written from your library and current PubMed abstracts, with numbered sources. It also suggests lessons on what you are forgetting.
@@ -43,9 +44,15 @@ npm run package
 
 Then move `release/mac-arm64/Attending.app` to your Applications folder.
 
+### The Chrome button
+
+In the app, open Settings and choose Set up under Save from Chrome. Then, once, in Chrome: go to `chrome://extensions`, turn on Developer mode, drag the folder "Attending for Chrome" onto the page, and pin the button. Developer mode has to stay on.
+
 ## Your data
 
 The library is in `~/Library/Application Support/Attending/Library`. A backup is saved every day, the last 30 are kept, and you can copy each one to a second folder. The app sends nothing anywhere unless you download a model, search PubMed, look for reading, sort saved articles by type, fill in an article saved without its PDF, use OpenEvidence, or connect an outside service.
+
+The Chrome button looks at a page only when you click it, and it hands the article to the app on your Mac and to nothing else. The app then looks the article up on PubMed for its details.
 
 Do not enter anything that identifies a patient.
 
@@ -59,4 +66,5 @@ Attending is not a medical device and is not for making decisions about patients
 npm start        # build and open
 npm test         # unit tests
 npm run build && npm run e2e   # walk through the app in a hidden window
+npm run e2e:chrome             # the Chrome button, with E2E_APP set to the packaged app and E2E_CHROME to a Chromium for testing
 ```

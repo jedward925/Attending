@@ -10,7 +10,7 @@ import { PubMed, type Kind } from '../core/pubmed.ts'
 import { Tasks } from '../core/ai/tasks.ts'
 
 type Outside = Exclude<ProviderId, 'local'>
-export type AiEvent = { kind: 'status' } | { kind: 'text' | 'stage'; job: string; text: string } | { kind: 'progress'; job: string; done: number; of: number } | { kind: 'web'; web: Web } | { kind: 'filled'; item: number }
+export type AiEvent = { kind: 'status' } | { kind: 'text' | 'stage'; job: string; text: string } | { kind: 'progress'; job: string; done: number; of: number } | { kind: 'web'; web: Web } | { kind: 'filled'; item: number } | { kind: 'clipped'; item: number; title: string; status: string }
 
 export function createAi(core: () => Core, dir: string, memoryOnly: boolean, visit: (url: string) => void, send: (e: AiEvent) => void) {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -106,6 +106,7 @@ export function createAi(core: () => Core, dir: string, memoryOnly: boolean, vis
       }
       return { filled, failed }
     }),
+    enrich: (id: number, inner: string) => tasks.enrich(id, inner),
     sortPapers: () => tasks.sortPapers(),
     topics: () => tasks.topics(),
     reading: () => tasks.reading(),

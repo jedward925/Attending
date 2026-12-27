@@ -5,6 +5,7 @@ import { ai } from './api.ts'
 import { PROVIDERS } from '../core/ai/names.ts'
 import { LocalModels, useAi } from './ai.tsx'
 import { Confirm, Seg } from './ui.tsx'
+import { FromChrome } from './clips.tsx'
 
 type Outside = (typeof PROVIDERS)[number]['id']
 
@@ -43,6 +44,7 @@ export function SettingsPage({ settings, change, reload: again }: { settings: Se
       <h2>Appearance</h2>
       <div className="opt"><span>Theme</span><Seg label="Theme" value={settings.theme} onChange={theme => change({ theme })} options={[['system', 'Match Mac'], ['light', 'Light'], ['dark', 'Dark']]} /></div>
       <label className="opt"><span>Card text size</span><span className="row"><input type="range" min={14} max={30} value={settings.textSize} onChange={e => change({ textSize: +e.target.value })} /><b>{settings.textSize}</b></span></label>
+      <FromChrome />
       <h2>Backups</h2>
       <p className="quiet">Attending saves a backup every day and keeps the last 30.</p>
       <div className="opt"><span>Copy to a second folder<small>{settings.mirror || 'Pick a folder in Dropbox or iCloud Drive to protect against losing this Mac'}</small></span><span className="row">{settings.mirror && <button onClick={() => change({ mirror: '' })}>Stop</button>}<button onClick={async () => { const f = await attempt(native.pickFolder()); if (f) { change({ mirror: f }); await back() } }}>Choose folder</button></span></div>

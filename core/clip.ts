@@ -1,0 +1,48 @@
+import type { Core } from './core.ts'
+import type { Source } from './types.ts'
+import { studyOf } from './studies.ts'
+import { suggest } from './taxonomy.ts'
+
+export interface Clip { title: string; doi: string; pmid: string; url: string; authors: string; journal: string; year: string; abstract: string }
+export interface Clipped { status: 'saved' | 'added' | 'have'; id: number; title: string }
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const line = (v: unknown, most: number) => typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, most) : ''
+export const doiOf = (s: string) => s.match(/\b10\.\d{4,9}\/[^\s"<>]+[^\s"<>.,;)]/)?.[0] ?? ''
+const author = (a: string) => { const [last, first] = a.includes(',') ? a.split(/,\s*/) : [a.split(' ').at(-1)!, a.split(' ').slice(0, -1).join(' ')]; return `${last} ${(first ?? '').split(/[\s.-]+/).map(w => w[0] ?? '').join('').toUpperCase()}`.trim() }
+
+export function clean(m: Record<string, unknown>): Clip {
+  const url = line(m.url, 2000)
+  return {
+    title: line(m.title, 400).replace(/\s*\|[^|]*$/, '').replace(/\.$/, ''), doi: doiOf(line(m.doi, 200)), pmid: /^\d{1,9}$/.test(line(m.pmid, 12)) ? line(m.pmid, 12) : '', url: /^https?:\/\//i.test(url) ? url : '',
+    authors: line(m.authors, 6000).split(/;\s*/).filter(Boolean).map(author).join(', '), journal: line(m.journal, 120), year: /^\d{4}$/.test(line(m.year, 9)) ? line(m.year, 9) : '', abstract: line(m.abstract, 12000),
+  }
+}
+
+const flat = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '')
+export function find(core: Core, m: Pick<Clip, 'doi' | 'pmid' | 'title'>, not = 0): number {
+  const all = core.db.all(`select id, title, source from items where trashed=0 and kind in ('case', 'article') and id<>? order by id`, not).map(r => ({ id: r.id as number, title: flat(r.title), source: JSON.parse(r.source) as Source }))
+  const doi = m.doi.toLowerCase(), title = flat(m.title)
+  return (all.find(r => (doi && r.source.doi?.toLowerCase() === doi) || (m.pmid && r.source.pmid === m.pmid)) ?? all.find(r => title.length > 24 && r.title === title && !(doi && r.source.doi) && !(m.pmid && r.source.pmid)))?.id ?? 0
+}
+
+export function clip(core: Core, m: Clip, pdf?: Uint8Array): Clipped {
+  return core.db.tx(() => {
+    const name = (m.title.replace(/[^\p{L}\p{N} ,()-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) || 'Article') + '.pdf', have = find(core, m)
+    if (have) {
+      const it = core.library.get(have)
+      if (!pdf || it.files.length) return { status: 'have', id: have, title: it.title }
+      core.attach(have, name, pdf)
+      core.library.clearFill(have, true)
+      core.library.mark(have, '-')
+      return { status: 'added', id: have, title: it.title }
+    }
+    const { title, abstract, ...source } = m, g = suggest(abstract, title), study = studyOf({ title, text: abstract })
+    const id = core.library.create('article', { title, tags: ['to-read'], systems: g.systems, specialty: g.specialty, source: Object.fromEntries(Object.entries(source).filter(x => x[1])) })
+    if (study === 'case') core.library.retype(id, 'case')
+    if (abstract && !pdf) core.library.addPart(id, { key: 'abstract', label: 'Abstract', html: `<p>${esc(abstract)}</p>` })
+    if (pdf) core.attach(id, name, pdf)
+    core.library.mark(id, title || '-')
+    return { status: 'saved', id, title }
+  })
+}

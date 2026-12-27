@@ -21,6 +21,7 @@ import { ReviewPage } from './review.tsx'
 import { DraftsPage } from './drafts.tsx'
 import { NoteForm, type NoteDraft } from './noteform.tsx'
 import { statusChanged } from './ai.tsx'
+import { finishClips } from './clips.tsx'
 import './style.css'
 
 const NAV = [['today', 'Today', CalendarDays], ['library', 'Library', Library], ['cards', 'Cards', SquareStack], ['review', 'Review', Layers], ['reading', 'Reading', BookOpenCheck], ['learn', 'Learn', GraduationCap], ['ask', 'Ask', MessageCircleQuestion], ['brain', 'Second brain', Waypoints], ['browse', 'Browse', Table2], ['progress', 'Progress', BarChart3]] as const
@@ -36,6 +37,7 @@ function App() {
   useEffect(() => {
     setToaster((m, act, bad) => { clearTimeout(timer.current); setNote(x => ({ m, act, bad, n: (x?.n ?? 0) + 1 })); timer.current = window.setTimeout(() => setNote(null), bad ? 9000 : 5000) })
     attempt(api.settings()).then(s => s && setSettings(s))
+    finishClips()
     window.bridge.onMenu(c => { if (document.querySelector('dialog[open]')) return; if (c === 'settings') go('settings'); if (c === 'card') setDraft({}); if (c === 'entry') setEntry({}); if (c === 'search') setSearch(true) })
   }, [])
   useEffect(() => { clearTimeout(timer.current); setNote(x => x && (x.bad || x.act?.label === 'Undo' || x.act?.label === 'Edit') ? null : x) }, [path])

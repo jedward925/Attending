@@ -105,6 +105,7 @@ export class Core {
     near: (id: number) => this.near.to(id),
     waiting: () => this.library.waiting(),
     clearFill: (id: number, again: boolean) => this.library.clearFill(id, again),
+    clipped: () => this.library.clipped(),
     dropRecap: (id: number) => this.library.dropRecap(id),
     retype: (id: number, kind: ItemKind) => this.library.retype(id, kind),
     destroyItem: (id: number) => this.sweep(this.library.destroy(id)),

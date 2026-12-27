@@ -18,6 +18,10 @@ export const native = {
   webPlace: (b: { x: number; y: number; width: number; height: number } | null) => window.bridge.native('webPlace', [b]).then(unwrap) as Promise<Web>,
   webGo: (to: 'back' | 'forward' | 'reload' | 'home' | 'browser') => window.bridge.native('webGo', [to]).then(unwrap) as Promise<void>,
   copied: () => window.bridge.native('copied', []).then(unwrap) as Promise<string>,
+  chromeState: () => window.bridge.native('chromeState', []).then(unwrap) as Promise<{ on: boolean; seen: boolean; can: boolean }>,
+  chromeSetUp: () => window.bridge.native('chromeSetUp', []).then(unwrap) as Promise<string>,
+  chromeShow: () => window.bridge.native('chromeShow', []).then(unwrap),
+  chromeRemove: () => window.bridge.native('chromeRemove', []).then(unwrap),
   savePdf: (name: string) => window.bridge.native('savePdf', [name]).then(unwrap) as Promise<string>,
 }
 

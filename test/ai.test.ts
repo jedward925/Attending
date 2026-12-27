@@ -11,6 +11,7 @@ import { parseFull, parsePapers, PubMed } from '../core/pubmed.ts'
 import { ANSWER, CASE, FULL, PAPERS, start } from '../scripts/fake-model.ts'
 import { body, sentences } from '../core/paper.ts'
 import { check, recapFrom } from '../core/ai/fill.ts'
+import { general, offTopic, passed, worth } from '../core/ai/teach.ts'
 import { studyOf } from '../core/studies.ts'
 import { answerParts } from '../core/ai/answer.ts'
 
@@ -32,6 +33,10 @@ test('a real quote that does not back the card is swapped for one that does', ()
   expect(proof('dietary indiscretion', 'Heart failure is often triggered by dietary indiscretion.', 'Orthopnea is the most useful bedside finding.', s)).toBe('Heart failure is often triggered by dietary indiscretion or infection.')
   expect(proof('Furosemide 40 mg', 'What is the starting dose in heart failure? Furosemide 40 mg', 'Orthopnea is the most useful bedside finding.', s)).toBe('')
 })
+test('a general sentence is chosen as proof over one about the patient', () => {
+  const s = 'The patient was given fomepizole for methanol poisoning on admission. Fomepizole is recommended for methanol poisoning.'
+  expect(proof('Fomepizole', 'What is recommended for methanol poisoning? Fomepizole', 'The patient was given fomepizole for methanol poisoning on admission.', s, general)).toBe('Fomepizole is recommended for methanol poisoning.')
+})
 test('long text is split without losing any of it', () => {
   const t = Array.from({ length: 60 }, (_, i) => `Sentence number ${i} is here.`).join(' ')
   expect(chunk(t, 300).join(' ')).toBe(t)
@@ -40,7 +45,7 @@ test('long text is split without losing any of it', () => {
 test('drafted cards wait for approval and unsupported ones are dropped', async () => {
   const id = entry()
   const r = await tasks.draft({ itemId: id, count: 5, level: 2, deckId: 1 }, signal, () => {})
-  expect(r).toEqual({ made: 2, dropped: 1 })
+  expect(r).toEqual({ made: 2, dropped: 3 })
   const d = core.api.drafts()
   expect(d.map(x => [x.type, x.status, x.systems[0], x.itemTitle])).toEqual([['cloze', 'draft', 'cardiovascular', 'Acute heart failure'], ['basic', 'draft', 'cardiovascular', 'Acute heart failure']])
   expect(core.cards.study({}).next).toBeNull()
@@ -51,6 +56,18 @@ test('drafted cards wait for approval and unsupported ones are dropped', async (
   core.api.undo()
   expect(core.api.drafts().length).toBe(2)
   expect((await tasks.draft({ itemId: id, count: 5, level: 2, deckId: 1 }, signal, () => {})).made).toBe(0)
+})
+test('cards teach the topic, and never quiz the case or the study', () => {
+  const why = (f: string, a: string, q = 'Methanol poisoning is treated with fomepizole.', c = '') => offTopic(f, a, q, c)
+  expect(why('What was the final diagnosis in this patient?', 'Septic arthritis')).toMatch('patient'); expect(why('A 60-year-old man had fever. What did he have?', 'Gout')).toMatch('patient')
+  expect(why('What was the primary outcome of the trial?', 'Death')).toMatch('study'); expect(why('What did the SAMPLE trial compare?', 'Two drugs')).toMatch('study')
+  expect(why('How many people have kidney disease?', '700 million')).toMatch('statistic'); expect(why('By how much does early walking lower the risk of clots?', '23%')).toMatch('statistic')
+  expect(why('Which reduced-dose drug lowers clots on the device?', 'Reduced-dose apixaban (0.9% vs 3.4%)')).toMatch('statistic'); expect(why('What was the primary finding on clots?', 'Fewer')).toMatch('study')
+  expect(why('When is hemodialysis stopped in methanol poisoning?', 'When the pH is normal', 'We stopped hemodialysis once the pH was normal.')).toMatch('one patient')
+  expect(why('Which of the following treats gout?', 'Colchicine')).toMatch('choices'); expect(why('Causes include a, b, c and d', 'd', undefined, 'Causes include a, b, c, and {{c1::d}}')).toMatch('list')
+  for (const [f, a] of [['What is the first treatment for methanol poisoning?', 'Fomepizole'], ['Below which ejection fraction is a defibrillator considered in heart failure?', '35%'], ['Which laboratory studies come first in peripheral neuropathy?', 'Glucose, vitamin B12 and serum protein studies'], ['When do symptoms improve after chemotherapy, except in the case of platinates?', 'After it is stopped'], ['Which vein is blocked in superior vena cava syndrome?', 'The superior vena cava'], ['When a patient has air in the pericardium after ablation, what is suspected?', 'Esophageal–pericardial fistula']]) expect(why(f, a)).toBe('')
+  expect(worth('Patients with gout should avoid thiazides. First-line treatment is colchicine.')).toBeGreaterThan(worth('He was admitted. She said the patient had pain on hospital day 2.'))
+  expect(passed('Card 1: ok\n**Card 2:** wrong, no\nCard 3: ok')).toEqual(new Set([0, 2]))
 })
 test('editing a draft keeps it a draft', async () => {
   await tasks.draft({ itemId: entry(), count: 5, level: 2, deckId: 1 }, signal, () => {})
@@ -106,7 +123,7 @@ test('outside services: bad keys, unsafe addresses and stops are explained', asy
 
 test('PubMed records are read cleanly and retracted papers are left out', () => {
   const p = parsePapers(PAPERS)
-  expect(p.map(x => [x.pmid, x.pmcid, x.doi, x.year])).toEqual([['222', 'PMC123', '10.1/abc', '2025'], ['111', '', '', '2025']])
+  expect(p.map(x => [x.pmid, x.pmcid, x.doi, x.year])).toEqual([['222', 'PMC123', '10.1000/abc', '2025'], ['111', '', '', '2025']])
   expect(p[0]).toMatchObject({ title: 'High-dose diuretics in heart failure', authors: 'Doe J, Roe R', journal: 'J Samp' })
   expect(p[0].abstract).toEqual([{ label: 'Background', text: 'Congestion & diuretics in acute heart failure (HF).' }, { label: 'Results', text: 'Higher doses gave more relief when p < 0.05.' }])
   expect(parseFull(FULL)).toBe('<h3>Methods</h3><p>We gave diuretics to adults.</p><h3>Results</h3><p>Relief &lt;b&gt;improved&lt;/b&gt;.</p>')

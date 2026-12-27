@@ -4,6 +4,7 @@ import { basename, extname, join, normalize } from 'node:path'
 import { Core } from '../core/core.ts'
 import { createAi, type AiEvent } from './ai.ts'
 import { createWeb } from './oe.ts'
+import { chromeSetup, fromChrome, helper, inboxOf } from './chrome.ts'
 
 const HIDDEN = process.env.ATTENDING_HIDDEN === '1'
 const ORIGIN = 'attending://app'
@@ -12,7 +13,12 @@ const TYPES: Record<string, string> = {
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.mp4': 'video/mp4', '.ttf': 'font/ttf', '.woff2': 'font/woff2',
 }
 
+const CALLER = fromChrome(process.argv)
+const HOME = process.env.ATTENDING_DIR ?? app.getPath('userData'), INBOX = join(HOME, 'Inbox')
 if (process.env.ATTENDING_DIR) app.setPath('userData', join(process.env.ATTENDING_DIR, 'browser'))
+if (CALLER) { app.setPath('userData', join(app.getPath('temp'), 'attending-helper')); app.setActivationPolicy('prohibited') }
+const chrome = chromeSetup({ files: join(__dirname, 'chrome'), home: HOME, inbox: INBOX, program: process.execPath, chrome: process.env.ATTENDING_CHROME })
+let shut = () => {}
 protocol.registerSchemesAsPrivileged([{ scheme: 'attending', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }])
 
 const visit = (url: string) => { if (HIDDEN) console.log('would open', url.slice(0, 80)); else shell.openExternal(url) }
@@ -64,6 +70,10 @@ const native: Record<string, (...a: any[]) => unknown> = {
     return r.canceled ? null : r.filePaths[0]
   },
   ...web.api,
+  chromeState: () => ({ ...chrome.state(), can: app.isPackaged }),
+  chromeSetUp: () => { if (!app.isPackaged) throw new Error('This works in the installed app only.'); chrome.setUp(); if (!HIDDEN) shell.showItemInFolder(chrome.folder); return chrome.folder },
+  chromeShow: () => { if (!HIDDEN) shell.showItemInFolder(chrome.folder) },
+  chromeRemove: () => chrome.remove(),
   savePdf: async (name: string) => {
     const file = name.replace(/[^\p{L}\p{N} ,()-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) || 'Review'
     const to = HIDDEN ? join(process.env.ATTENDING_DIR ?? app.getPath('temp'), file + '.pdf') : (await dialog.showSaveDialog(win!, { defaultPath: join(app.getPath('documents'), file + '.pdf'), filters: [{ name: 'PDF', extensions: ['pdf'] }] })).filePath
@@ -96,7 +106,8 @@ function menu() {
   ]))
 }
 
-if (!app.requestSingleInstanceLock()) app.quit()
+if (CALLER) helper(INBOX, CALLER).finally(() => process.exit(0))
+else if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', () => { if (win) { win.restore(); win.focus() } else openWindow() })
   app.whenReady().then(() => {
@@ -114,11 +125,12 @@ else {
     handle('ai', () => ai.api)
     menu()
     openWindow()
+    try { if (app.isPackaged) chrome.refresh(); shut = inboxOf(() => core, INBOX, r => send({ kind: 'clipped', item: r.id, title: r.title, status: r.status })) } catch (e) { console.error('chrome', e) }
     const backup = () => { try { core.dailyBackup() } catch (e) { console.error('backup', e) } }
     setTimeout(backup, 4000)
     setInterval(backup, 3600000)
   })
   app.on('activate', () => { if (!win && core) openWindow() })
   app.on('window-all-closed', () => { if (process.platform !== 'darwin' || HIDDEN) app.quit() })
-  app.on('will-quit', () => { ai?.stop(); try { core?.db.close() } catch (e) { console.error(e) } })
+  app.on('will-quit', () => { shut(); ai?.stop(); try { core?.db.close() } catch (e) { console.error(e) } })
 }

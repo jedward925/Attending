@@ -26,11 +26,11 @@ export function quoted(quote: string, source: string): boolean {
 }
 
 export const stemmed = (s: string) => fold(s).split(' ').filter(w => (w.length > 2 || /\d/.test(w)) && !STOP.has(w)).map(w => w.length > 4 ? w.replace(/(ies|es|s|ing|ed|ly)$/, '') : w)
-export function proof(answer: string, whole: string, quote: string, source: string): string {
+export function proof(answer: string, whole: string, quote: string, source: string, fit: (t: string) => boolean = () => true): string {
   const key = [...new Set(stemmed(answer))], all = [...new Set(stemmed(whole))]
   const share = (want: string[], text: string) => { const have = ` ${stemmed(text).join(' ')} `; return want.length ? want.filter(w => have.includes(` ${w}`)).length / want.length : 0 }
   const backs = (t: string) => share(key, t) >= 0.6 && share(all, t) >= 0.4
-  if (quoted(quote, source) && backs(quote)) return quote.trim().replace(/^["“”]+|["“”]+$/g, '')
-  const best = source.replace(/\s+/g, ' ').split(/(?<=[.!?;])\s+(?=[A-Z0-9("])/).filter(t => t.length > 11 && t.length < 600 && backs(t)).map(t => ({ t, s: share(all, t) + share(key, t) })).sort((a, b) => b.s - a.s)[0]
+  if (quoted(quote, source) && fit(quote) && backs(quote)) return quote.trim().replace(/^["“”]+|["“”]+$/g, '')
+  const best = source.replace(/\s+/g, ' ').split(/(?<=[.!?;])\s+(?=[A-Z0-9("])/).filter(t => t.length > 11 && t.length < 600 && fit(t) && backs(t)).map(t => ({ t, s: share(all, t) + share(key, t) - t.length / 1500 })).sort((a, b) => b.s - a.s)[0]
   return best?.t.trim() ?? ''
 }

@@ -91,6 +91,7 @@ export class PubMed {
     if (!p) throw new Error('PubMed has no article with that ID.')
     return p
   }
+  async byDoi(doi: string): Promise<Paper | null> { const d = doi.replace(/["\s]/g, ''); return (await this.find(`"${d}"[doi]`, 3)).find(p => p.doi.toLowerCase() === d.toLowerCase()) ?? null }
   async several(pmids: string[]): Promise<Paper[]> {
     const ids = pmids.filter(p => /^\d+$/.test(p)), out: Paper[] = []
     for (let i = 0; i < ids.length; i += 100) out.push(...parsePapers(await this.get('efetch', { db: 'pubmed', retmode: 'xml', id: ids.slice(i, i + 100).join(',') })))

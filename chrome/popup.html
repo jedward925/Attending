@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Save to Attending</title>
+<style>
+:root { color-scheme: light dark; --ink: #17201e; --dim: #5d6966; --main: #2b625b; --bg: #fff }
+@media (prefers-color-scheme: dark) { :root { --ink: #e9eeec; --dim: #9aa7a3; --main: #7fc0b5; --bg: #141a19 } }
+body { width: 300px; margin: 0; padding: 16px 18px; background: var(--bg); color: var(--ink); font: 14px/1.45 -apple-system, BlinkMacSystemFont, sans-serif }
+h1 { font: 600 15px/1.35 Georgia, serif; margin: 0 0 6px } p { margin: 0; color: var(--dim) } #state { color: var(--main); font-weight: 600; margin-bottom: 6px }
+</style>
+<div id="state" role="status">Saving…</div>
+<h1 id="title"></h1>
+<p id="more"></p>
+<script src="popup.js" type="module"></script>
+</html>

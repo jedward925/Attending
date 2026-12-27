@@ -89,7 +89,7 @@ async function startDraft(title: string, o: Parameters<typeof ai.draft>[1]) {
   const r = await attempt(ai.draft(job, o))
   drafting.set({ job: '' })
   refresh()
-  if (r) r.made ? toast(`${plural(r.made, 'card')} drafted for you to check`, { label: 'Review', run: () => go('drafts') }) : toast('No cards passed the source check. Try the heavy model, or select a shorter passage.')
+  if (r) r.made ? toast(`${plural(r.made, 'card')} drafted for you to check`, { label: 'Review', run: () => go('drafts') }) : toast('No cards passed the checks. Try the heavy model, or select a passage that teaches something general.')
 }
 export function DraftDialog({ itemId, title, text, settings, change, onClose }: { itemId: number; title: string; text?: string; settings: Settings; change: (s: Partial<Settings>) => void; onClose: () => void }) {
   const s = useAi(), busy = drafting.use()
@@ -100,7 +100,7 @@ export function DraftDialog({ itemId, title, text, settings, change, onClose }: 
     <Dialog title="Draft cards for me" onClose={onClose} footer={s.ready && <><span className="grow quiet small">Nothing is studied until you approve it.</span><button onClick={onClose}>Cancel</button><button className="primary" disabled={!!busy.job} onClick={() => { startDraft(title, { itemId, text, count: n, focus: focus.trim() || undefined, level: settings.level, deckId: deck || decks[0].id }); onClose() }}>{busy.job ? 'Already drafting' : 'Draft cards'}</button></>}>
       <Gate settings={settings} change={change} />
       {s.ready && <>
-        {text ? <blockquote className="quote">{text.length > 320 ? text.slice(0, 320) + '…' : text}</blockquote> : <p>Reads <b>{title || 'this entry'}</b> and writes cards from it. Each card has to quote the sentence it came from.</p>}
+        {text ? <blockquote className="quote">{text.length > 320 ? text.slice(0, 320) + '…' : text}</blockquote> : <p>Reads <b>{title || 'this entry'}</b> and writes cards that teach the topic, never what happened in the case or a study’s statistics. Each card has to quote the sentence it came from.</p>}
         <label className="opt"><span>How many, at most</span><input data-focus type="number" min={1} max={30} value={n} onChange={e => setN(Math.max(1, Math.min(30, +e.target.value || 1)))} /></label>
         {!text && <label className="opt tall"><span>Focus on<small>Optional, for example: treatment, or side effects</small></span><input value={focus} onChange={e => setFocus(e.target.value)} /></label>}
         <label className="opt"><span>Deck</span><select value={deck || decks[0].id} onChange={e => setDeck(+e.target.value)}>{decks.map(d => <option key={d.id} value={d.id}>{d.name.replaceAll('::', ' › ')}</option>)}</select></label>
