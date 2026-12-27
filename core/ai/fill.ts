@@ -50,7 +50,7 @@ export function printed(all: Sentence[]): Line | null {
 }
 const names = (line: string, d: Line) => { const have = new Set(stemmed(line)); return stemmed(d.text.slice(17)).every(w => have.has(w)) }
 export const withPrinted = (lines: Line[], d: Line | null) => !d || lines.some(l => /diagnos/i.test(l.text) && names(l.text, d)) ? lines : [d, ...lines]
-const EMPTY = /\bdifferential\b[^.]*\brefined\b|\bdiagnosis (?:was|is) (?:made|reached|refined)\b(?! (?:by|with|on|of|from))/i
+const EMPTY = /\bdifferential\b[^.]*\brefined\b|\brefin(?:ed|ing) the differential\b|\bdiagnosis (?:was|is) (?:made|reached|refined)\b(?! (?:by|with|on|of|from))/i
 
 const at = (all: Sentence[], names: string[], from: number, to = all.length) => { const re = new RegExp(names.map(n => n.replace(/ /g, '').split('').join('\\s*')).join('|')); for (let i = from; i < to; i++) if (re.test(all[i].text)) return i; return -1 }
 const size = (l: Sentence[]) => l.reduce((n, s) => n + s.text.length + 6, 0)
@@ -188,7 +188,7 @@ export async function recapFrom(o: { title: string; study: string; lines: (Line 
   got.forEach((g, i) => { if (bad.has(i)) dropped.push({ key: 'recap', text: g.text, why: 'second look: ' + bad.get(i) }) })
   const good = got.filter((_, i) => !bad.has(i)), lines: Line[] = good.map(({ basis: _, keys: __, ...l }) => l), plain = ({ text, quote, page }: Line): Line => ({ text, quote, page })
   if (o.study === 'case') {
-    const last = o.lines.filter(l => l.key === 'diagnosis-and-course'), named = last.find(l => /\bdiagnos/i.test(l.text)) ?? last[0]
+    const last = o.lines.filter(l => l.key === 'diagnosis-and-course' && !EMPTY.test(l.text)), named = last.find(l => /\bdiagnos/i.test(l.text)) ?? last[0]
     const exact = last.find(l => l.text.startsWith('Final diagnosis: '))
     if (exact) { if (!lines.some(l => names(l.text, exact))) { const i = good.findIndex(g => g.keys.includes('diagnosis-and-course') && /diagnos|\bhad\b/i.test(g.text)); lines.splice(i < 0 ? Math.min(1, lines.length) : i, i < 0 ? 0 : 1, plain(exact)) } }
     else if (named && !good.some(g => g.keys.includes('diagnosis-and-course'))) lines.splice(Math.min(1, lines.length), 0, plain(named))
