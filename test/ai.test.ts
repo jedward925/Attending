@@ -68,7 +68,7 @@ test('practice questions are checked, scored and turned into drafts when missed'
   const q = await tasks.question({ system: 'cardiovascular', level: 3, avoid: [] }, signal, () => {})
   expect(q.options[q.correct].text).toBe('Intravenous loop diuretic')
   expect(q.options.length).toBe(5)
-  expect(q.point).toBe('Congested and well perfused means diuretic first.')
+  expect(q.point).toBe('A warm and wet patient with heart failure needs a loop diuretic first.')
   expect(seen[0].system).toContain('Senior resident')
   expect(tasks.record(q, q.correct).drafted).toBe(false)
   const miss = tasks.record(q, (q.correct + 1) % 5)
