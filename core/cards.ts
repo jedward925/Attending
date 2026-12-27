@@ -108,7 +108,7 @@ export class Cards {
     const specialty = i.specialty || guess?.specialty || ''
     const key = strip(this.headline(i.type, i.fields))
     const duplicate = !i.id && !!key && !!this.db.get(`select 1 x from search where kind='card' and title=?`, key)
-    return this.track(i.id ? 'Edit card' : 'Add card', i.id ? [i.id] : [], u => {
+    const out = this.track(i.id ? 'Edit card' : 'Add card', i.id ? [i.id] : [], u => {
       let id = i.id ?? 0
       const row = { type: i.type, fields: JSON.stringify(i.fields), tags: tagText(i.tags ?? []), specialty, modified: now }
       if (id) this.db.run('update notes set type=?, fields=?, tags=?, specialty=?, modified=? where id=?', row.type, row.fields, row.tags, row.specialty, now, id)
@@ -124,6 +124,8 @@ export class Cards {
       u.notes = [id]
       return { id, duplicate }
     })
+    if (!i.id && i.status === 'draft') this.undos.pop()
+    return out
   }
   private setSystems(note: number, systems: string[]) {
     this.db.run('delete from note_systems where note_id=?', note)
@@ -358,6 +360,20 @@ export class Cards {
       this.db.insert('reviews', { id, card_id: cardId, deck_id: c.deck_id, rating, state: c.state, interval: out.interval, last_interval: c.interval, stability: out.stability, difficulty: out.difficulty, ms: Math.min(Math.max(0, Math.round(ms)), 60000), day: today })
       u.review = id
       return { leech }
+    })
+  }
+
+  drafts(): (Note & { deckId: number; itemTitle: string })[] {
+    return this.db.all(`select id from notes where status='draft' order by id`).map(r => { const n = this.note(r.id); return { ...n, deckId: this.deckOfNote(r.id), itemTitle: n.item_id ? this.db.get('select title from items where id=?', n.item_id)?.title ?? '' : '' } })
+  }
+  accept(ids: number[]) {
+    this.track(ids.length > 1 ? 'Accept cards' : 'Accept card', ids, () => {
+      let pos = this.db.get('select coalesce(max(position),0) p from cards')!.p
+      for (const id of ids) {
+        this.db.run(`update notes set status='active', created=? where id=?`, this.now(), id)
+        for (const c of this.db.all('select id from cards where note_id=? order by ord', id)) this.db.run('update cards set position=? where id=?', ++pos, c.id)
+        this.index(id)
+      }
     })
   }
 

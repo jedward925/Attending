@@ -3,7 +3,7 @@ import type { ItemKind, Section } from './types.ts'
 export interface Category { id: string; name: string; words: string }
 
 export const SYSTEMS: Category[] = [
-  { id: 'cardiovascular', name: 'Cardiovascular', words: 'heart cardiac myocardial infarction stemi nstemi angina coronary atrial ventricular fibrillation flutter tachycardia bradycardia arrhythmia pacemaker ecg ekg murmur aortic mitral tricuspid stenosis regurgitation endocarditis pericarditis tamponade hypertension hypotension shock vascular aneurysm dissection troponin ejection qrs st-elevation cardiomyopathy beta-blocker statin vasculitis inferior-mi mi dvt claudication walking-distance triage-pulse vasopressor lv rv cardiogenic syncope' },
+  { id: 'cardiovascular', name: 'Cardiovascular', words: 'heart heart-failure jvp gallop s3 orthopnea congestive diuretic diuretics cardiac myocardial infarction stemi nstemi angina coronary atrial ventricular fibrillation flutter tachycardia bradycardia arrhythmia pacemaker ecg ekg murmur aortic mitral tricuspid stenosis regurgitation endocarditis pericarditis tamponade hypertension hypotension shock vascular aneurysm dissection troponin ejection qrs st-elevation cardiomyopathy beta-blocker statin vasculitis inferior-mi mi dvt claudication walking-distance triage-pulse vasopressor lv rv cardiogenic syncope' },
   { id: 'respiratory', name: 'Respiratory', words: 'lung pulmonary asthma copd pneumonia ards ventilator intubated intubation oxygen hypoxemia hypoxia dyspnea pleural effusion pneumothorax bronchiectasis bronchitis spirometry fev1 embolism sarcoidosis sleep-apnea cough wheeze respiratory airway fibrosis-lung ild peep hemoptysis tuberculosis trachea' },
   { id: 'gastrointestinal', name: 'Gastrointestinal and liver', words: 'liver hepatic hepatitis cirrhosis ascites gi gastrointestinal bowel colon colitis crohn crohns ulcerative esophageal esophagus esophagitis gastric gastritis stomach duodenal peptic ulcer pancreatitis pancreas pancreatic biliary cholangitis cholecystitis gallbladder diarrhea constipation varices variceal melena hematochezia celiac diverticulitis bilirubin jaundice fib-4 h-pylori appendicitis nausea vomiting hepatorenal' },
   { id: 'renal', name: 'Renal and urinary', words: 'kidney renal nephritic nephrotic glomerulonephritis aki ckd dialysis creatinine gfr proteinuria hematuria hyponatremia hypernatremia hyperkalemia hypokalemia acidosis alkalosis electrolyte urinary bladder ureter nephrolithiasis stones urine urinalysis fena anion-gap hagma siadh tubular nephropathy uti cystitis pyelonephritis prostate prostatitis' },
@@ -43,16 +43,17 @@ export const specialtyName = (id: string) => SPECIALTIES.find(s => s.id === id)?
 
 const plain = (s: string) => ' ' + s.toLowerCase().replace(/<[^>]+>/g, ' ').replace(/&[a-z]+;/g, ' ').replace(/[^a-z0-9]+/g, ' ') + ' '
 
-function rank(text: string, cats: Category[]) {
-  const t = plain(text)
-  return cats.map(c => ({ id: c.id, n: new Set(c.words.split(' ').map(w => w.replace(/-/g, ' ')).filter(w => t.includes(` ${w} `) || (w.length > 5 && t.includes(` ${w}s `)))).size }))
+function rank(text: string, title: string, cats: Category[]) {
+  const t = plain(text), h = plain(title)
+  const has = (s: string, w: string) => s.includes(` ${w} `) || (w.length > 5 && s.includes(` ${w}s `))
+  return cats.map(c => ({ id: c.id, n: [...new Set(c.words.split(' ').map(w => w.replace(/-/g, ' ')))].reduce((n, w) => n + (has(h, w) ? 3 : has(t, w) ? 1 : 0), 0) }))
     .filter(c => c.n).sort((a, b) => b.n - a.n)
 }
 
-export function suggest(text: string): { systems: string[]; specialty: string } {
-  const s = rank(text, SYSTEMS)
-  const p = rank(text, SPECIALTIES)
-  return { systems: s.filter(x => x.n === s[0].n || x.n >= 2).slice(0, 2).map(x => x.id), specialty: p[0]?.id ?? '' }
+export function suggest(text: string, title = ''): { systems: string[]; specialty: string } {
+  const s = rank(text, title, SYSTEMS)
+  const p = rank(text, title, SPECIALTIES)
+  return { systems: s.filter(x => x.n === s[0].n || (x.n >= 2 && x.n >= s[0].n / 2)).slice(0, 2).map(x => x.id), specialty: p[0]?.id ?? '' }
 }
 
 const sec = (...labels: string[]): Section[] => labels.map(label => ({ key: label.toLowerCase().replace(/[^a-z]+/g, '-'), label, html: '' }))

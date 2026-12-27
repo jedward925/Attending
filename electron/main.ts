@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, protocol, shell
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, extname, join, normalize } from 'node:path'
 import { Core } from '../core/core.ts'
+import { createAi } from './ai.ts'
 
 const HIDDEN = process.env.ATTENDING_HIDDEN === '1'
 const ORIGIN = 'attending://app'
@@ -13,7 +14,9 @@ const TYPES: Record<string, string> = {
 if (process.env.ATTENDING_DIR) app.setPath('userData', join(process.env.ATTENDING_DIR, 'browser'))
 protocol.registerSchemesAsPrivileged([{ scheme: 'attending', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }])
 
+const visit = (url: string) => { if (HIDDEN) console.log('would open', url.slice(0, 80)); else shell.openExternal(url) }
 let core: Core
+let ai: ReturnType<typeof createAi>
 let win: BrowserWindow | null = null
 
 function serve(request: Request): Response {
@@ -35,8 +38,8 @@ function openWindow() {
   })
   win.once('ready-to-show', () => { if (!HIDDEN) win?.show() })
   win.on('closed', () => { win = null })
-  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) shell.openExternal(url); return { action: 'deny' } })
-  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(ORIGIN + '/')) { e.preventDefault(); if (/^https?:/i.test(url)) shell.openExternal(url) } })
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) visit(url); return { action: 'deny' } })
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(ORIGIN + '/')) { e.preventDefault(); if (/^https?:/i.test(url)) visit(url) } })
   win.webContents.session.setPermissionRequestHandler((_, permission, ok) => ok(permission === 'clipboard-sanitized-write'))
   win.webContents.on('context-menu', (_, p) => {
     const items: Electron.MenuItemConstructorOptions[] = [
@@ -95,7 +98,9 @@ else {
     protocol.handle('attending', serve)
     nativeTheme.themeSource = core.settings().theme
     handle('api', () => core.api)
+    ai = createAi(() => core, process.env.ATTENDING_AI ?? join(app.getPath('userData'), process.env.ATTENDING_DIR ? '../AI' : 'AI'), HIDDEN, visit, e => win?.webContents.send('ai', e))
     handle('native', () => native)
+    handle('ai', () => ai.api)
     menu()
     openWindow()
     const backup = () => { try { core.dailyBackup() } catch (e) { console.error('backup', e) } }
@@ -104,5 +109,5 @@ else {
   })
   app.on('activate', () => { if (!win && core) openWindow() })
   app.on('window-all-closed', () => { if (process.platform !== 'darwin' || HIDDEN) app.quit() })
-  app.on('will-quit', () => { try { core?.db.close() } catch (e) { console.error(e) } })
+  app.on('will-quit', () => { ai?.stop(); try { core?.db.close() } catch (e) { console.error(e) } })
 }

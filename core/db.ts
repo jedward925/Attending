@@ -20,6 +20,7 @@ create table cards(id integer primary key, note_id integer not null, ord integer
   suspended integer not null default 0, buried_until integer not null default 0, flag integer not null default 0, position integer not null default 0, unique(note_id, ord));
 create table reviews(id integer primary key, card_id integer not null, deck_id integer not null, rating integer not null, state integer not null, interval integer not null,
   last_interval integer not null, stability real not null default 0, difficulty real not null default 0, ms integer not null default 0, day integer not null);
+create table practice(id integer primary key, created integer not null, topic text not null, systems text not null default '', specialty text not null default '', level integer not null, choice integer not null, correct integer not null, question text not null, item_id integer, note_id integer);
 create index cards_due on cards(state, suspended, due_day);
 create index cards_deck on cards(deck_id);
 create index reviews_day on reviews(day);

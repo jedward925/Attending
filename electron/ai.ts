@@ -1,0 +1,87 @@
+import { safeStorage } from 'electron'
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Core } from '../core/core.ts'
+import { LocalModel } from '../core/ai/local.ts'
+import { checkBase, listModels, remote, type LocalId, type ProviderId } from '../core/ai/providers.ts'
+import { PROVIDERS } from '../core/ai/names.ts'
+import { Tasks, type Question } from '../core/ai/tasks.ts'
+
+type Outside = Exclude<ProviderId, 'local'>
+export type AiEvent = { kind: 'status' } | { kind: 'text' | 'stage'; job: string; text: string } | { kind: 'progress'; job: string; done: number; of: number }
+
+export function createAi(core: () => Core, dir: string, memoryOnly: boolean, visit: (url: string) => void, send: (e: AiEvent) => void) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const local = new LocalModel(dir, () => send({ kind: 'status' }))
+  local.reap()
+  const vault = join(dir, 'keys.json')
+  const jobs = new Map<string, AbortController>()
+  const held: Record<string, string> = {}
+  const stored = (): Record<string, string> => { try { return existsSync(vault) ? JSON.parse(readFileSync(vault, 'utf8')) : {} } catch { return {} } }
+  const key = (p: Outside) => {
+    if (held[p]) return held[p]
+    const s = stored()[p]
+    if (!s) return ''
+    try { return held[p] = safeStorage.decryptString(Buffer.from(s, 'base64')) } catch { throw new Error('Your saved API key could not be unlocked. Enter it again in Settings.') }
+  }
+  const store = (p: Outside, value: string) => {
+    if (value && !memoryOnly && !safeStorage.isEncryptionAvailable()) throw new Error('This Mac could not protect the key, so it was not saved.')
+    if (value) held[p] = value; else delete held[p]
+    if (memoryOnly) return
+    const all = stored()
+    if (value) all[p] = safeStorage.encryptString(value).toString('base64'); else delete all[p]
+    writeFileSync(vault + '.part', JSON.stringify(all), { mode: 0o600 })
+    chmodSync(vault + '.part', 0o600)
+    renameSync(vault + '.part', vault)
+  }
+  const has = (p: Outside) => !!held[p] || !!stored()[p]
+  const known = (p: string): Outside => { const x = PROVIDERS.find(v => v.id === p); if (!x) throw new Error('That service is not available.'); return x.id }
+
+  const tasks = new Tasks(core, async r => {
+    const s = core().settings()
+    if (s.provider === 'local') return local.complete(s.localModel, r)
+    const p = known(s.provider)
+    if (p !== 'custom' && !has(p)) throw new Error('Add your API key in Settings, or switch back to the free model.')
+    return remote(p, key(p), s.baseUrl, s.models[p] ?? '', r)
+  })
+  const job = async <T,>(id: string, run: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+    if (jobs.has(id)) throw new Error('That is already running.')
+    const c = new AbortController()
+    jobs.set(id, c)
+    try { return await run(c.signal) } finally { jobs.delete(id) }
+  }
+
+  const api = {
+    status: () => {
+      const s = core().settings(), l = local.status()
+      const ready = s.provider === 'local' ? l.installed.includes(s.localModel) : (s.provider === 'custom' ? !!s.baseUrl : has(s.provider)) && !!s.models[s.provider]
+      return { ...l, provider: s.provider, localModel: s.localModel, model: s.provider === 'local' ? '' : s.models[s.provider] ?? '', ready, keys: Object.fromEntries(PROVIDERS.map(p => [p.id, has(p.id)])) as Record<Outside, boolean> }
+    },
+    install: (id: LocalId) => local.install(id),
+    cancelInstall: () => local.cancel(),
+    removeModel: (id: LocalId) => local.remove(id),
+    connect: async (p: string, value: string, base: string) => {
+      const id = known(p), v = value.trim() || (has(id) ? key(id) : '')
+      if (id === 'custom') base = checkBase(base)
+      else if (!v) throw new Error('Paste your API key first.')
+      const models = await listModels(id, v, base)
+      if (value.trim()) store(id, value.trim())
+      if (id === 'custom') core().setSettings({ baseUrl: base })
+      const s = core().settings()
+      if (models.length && !models.includes(s.models[id] ?? '')) core().setSettings({ models: { ...s.models, [id]: models[0] } })
+      send({ kind: 'status' })
+      return models
+    },
+    disconnect: (p: string) => { const id = known(p); store(id, ''); if (core().settings().provider === id) core().setSettings({ provider: 'local' }); send({ kind: 'status' }) },
+    keyPage: (p: string) => { const u = PROVIDERS.find(x => x.id === p)?.keys; if (u) return visit(u) },
+    cancel: (id: string) => { jobs.get(id)?.abort() },
+    ask: (id: string, question: string) => job(id, s => tasks.ask(question, s, text => send({ kind: 'text', job: id, text }))),
+    draft: (id: string, o: Parameters<Tasks['draft']>[0]) => job(id, s => tasks.draft(o, s, (done, of) => send({ kind: 'progress', job: id, done, of }))),
+    question: (id: string, o: Parameters<Tasks['question']>[0]) => job(id, s => tasks.question(o, s, text => send({ kind: 'stage', job: id, text }))),
+    record: (q: Question, choice: number) => tasks.record(q, choice),
+    retract: (id: number) => tasks.retract(id),
+    openClaude: (prompt: string) => visit('https://claude.ai/new?q=' + encodeURIComponent(prompt.slice(0, 6000))),
+  }
+  return { api, stop: () => { for (const c of jobs.values()) c.abort(); local.stop() } }
+}
+export type AiApi = ReturnType<typeof createAi>['api']

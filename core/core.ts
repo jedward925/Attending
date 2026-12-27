@@ -8,10 +8,12 @@ import { Library } from './library.ts'
 import { ankiDecks, ankiImport, ankiProfiles } from './anki.ts'
 import { stats } from './stats.ts'
 import { suggest } from './taxonomy.ts'
+import type { LocalId, ProviderId } from './ai/providers.ts'
+import type { Level } from './ai/topics.ts'
 import type { DeckOptions, Item, ItemKind, Rating, Scope } from './types.ts'
 
-export interface Settings { theme: 'system' | 'light' | 'dark'; group: 'system' | 'specialty'; textSize: number; mirror: string; confirmDelete: boolean }
-const SETTINGS: Settings = { theme: 'system', group: 'system', textSize: 18, mirror: '', confirmDelete: true }
+export interface Settings { provider: ProviderId; localModel: LocalId; models: Partial<Record<ProviderId, string>>; baseUrl: string; level: Level; theme: 'system' | 'light' | 'dark'; group: 'system' | 'specialty'; textSize: number; mirror: string; confirmDelete: boolean }
+const SETTINGS: Settings = { provider: 'local', localModel: 'e4b', models: { anthropic: 'claude-opus-5-6' }, baseUrl: '', level: 2, theme: 'system', group: 'system', textSize: 18, mirror: '', confirmDelete: true }
 const IMAGES: Record<string, string> = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp' }
 const KEEP = 30
 
@@ -90,7 +92,7 @@ export class Core {
       const o = this.library.overview()
       for (const [id, v] of Object.entries(o.systems)) if (v.cards) { const c = this.cards.counts({ system: id }); v.due = c.fresh + c.learning + c.review }
       for (const [id, v] of Object.entries(o.specialties)) if (v.cards) { const c = this.cards.counts({ specialty: id }); v.due = c.fresh + c.learning + c.review }
-      return { ...o, due: this.cards.counts({}) }
+      return { ...o, due: this.cards.counts({}), drafts: this.db.get(`select count(*) n from notes where status='draft'`)!.n as number }
     },
     items: (f: Parameters<Library['list']>[0]) => this.library.list(f),
     item: (id: number) => this.library.get(id),
@@ -104,7 +106,7 @@ export class Core {
     removeFile: (id: number) => this.sweep([this.library.removeFile(id)]),
     saveImage: (data: Uint8Array, mime: string) => this.saveImage(data, mime),
     search: (q: string) => this.library.search(q),
-    suggest: (t: string) => suggest(t),
+    suggest: (t: string, title?: string) => suggest(t, title),
     decks: () => this.cards.decks(),
     saveDeck: (d: { id?: number; name: string; options?: Partial<DeckOptions> | null }) => this.cards.saveDeck(d),
     deleteDeck: (id: number) => this.cards.deleteDeck(id),
@@ -120,6 +122,11 @@ export class Core {
     bulk: (...a: Parameters<Cards['bulk']>) => this.cards.bulk(...a),
     browse: (q: string) => this.cards.browse(q),
     tags: () => this.cards.tags(),
+    drafts: () => this.cards.drafts(),
+    accept: (ids: number[]) => this.cards.accept(ids),
+    deleteNotes: (ids: number[]) => this.cards.deleteNotes(ids),
+    practiceLog: () => this.db.all('select id, created, topic, systems, level, choice=correct ok from practice order by id desc limit 200') as { id: number; created: number; topic: string; systems: string; level: number; ok: number }[],
+    practiceItem: (id: number) => { const r = this.db.get('select question, choice from practice where id=?', id); if (!r) throw new Error('That question is gone.'); return { question: JSON.parse(r.question), choice: r.choice as number } },
     stats: () => stats(this.db, this.cards, this.now()),
     ankiProfiles: () => ankiProfiles(),
     ankiDecks: (p: string) => ankiDecks(p),

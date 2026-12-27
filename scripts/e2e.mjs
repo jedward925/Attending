@@ -1,0 +1,203 @@
+import { _electron } from 'playwright-core'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import assert from 'node:assert/strict'
+import electron from 'electron'
+import { requests, start } from './fake-model.ts'
+
+const part = process.argv[2] ?? 'all'
+const dir = mkdtempSync(join(tmpdir(), 'attending-e2e-'))
+const shots = 'shots'
+mkdirSync(shots, { recursive: true })
+
+function pdf(lines) {
+  const text = 'BT /F1 14 Tf 60 720 Td 20 TL ' + lines.map(l => `(${l}) Tj T*`).join(' ') + ' ET'
+  const objs = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>', '<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>', `<</Length ${text.length}>>stream\n${text}\nendstream`, '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>', '<</Title(Sample trial of diuretics in heart failure)>>']
+  let out = '%PDF-1.4\n'
+  const at = objs.map((o, i) => { const p = out.length; out += `${i + 1} 0 obj${o}endobj\n`; return p })
+  const x = out.length
+  return out + `xref\n0 7\n0000000000 65535 f \n${at.map(a => String(a).padStart(10, '0') + ' 00000 n \n').join('')}trailer<</Size 7/Root 1 0 R/Info 6 0 R>>\nstartxref\n${x}\n%%EOF`
+}
+const pdfPath = join(dir, 'sample.pdf')
+writeFileSync(pdfPath, pdf(['Loop diuretics relieve congestion in acute heart failure.', 'Check potassium and creatinine every day.']))
+
+const fake = await start()
+const app = await _electron.launch({ executablePath: electron, args: ['.'], env: { ...process.env, ATTENDING_HIDDEN: '1', ATTENDING_DIR: dir } })
+const errors = []
+try {
+  const p = await app.firstWindow()
+  p.setDefaultTimeout(3500)
+  p.on('console', m => { if (m.type() === 'error' && !m.text().startsWith('Executing inline event handler')) errors.push(m.text()) })
+  p.on('pageerror', e => errors.push(String(e)))
+  const shot = async n => { await p.waitForTimeout(150); await p.screenshot({ path: join(shots, n + '.png') }) }
+  const step = async (n, f) => { try { await f(); console.log('ok   ' + n) } catch (e) { await shot('failure-' + part); console.log('FAIL ' + n); throw e } }
+  const btn = (name, exact = true) => p.getByRole('button', { name, exact })
+  const call = (m, ...a) => p.evaluate(([m, a]) => window.bridge.call(m, a), [m, a])
+
+  if (part !== 'ai') {
+  await step('opens empty', async () => { await p.getByRole('heading', { name: 'You are caught up' }).waitFor(); await shot('01-empty') })
+  await step('write an illness script', async () => {
+    await p.locator('.hero').getByRole('button', { name: 'New entry' }).click()
+    await p.getByRole('button', { name: /^Illness script/ }).click()
+    await p.getByRole('textbox', { name: 'Title' }).fill('Acute decompensated heart failure')
+    await p.getByRole('textbox', { name: 'Key features' }).click()
+    await p.keyboard.type('Orthopnea, raised JVP, S3 gallop and pulmonary edema in the lung bases')
+    await btn('Suggest').click()
+    await p.locator('.meta .chip.on', { hasText: 'Cardiovascular' }).waitFor()
+    await p.getByText('Saved', { exact: true }).waitFor()
+    await shot('02-script')
+  })
+  await step('card from selected text keeps its link', async () => {
+    await p.getByRole('textbox', { name: 'Key features' }).click()
+    await p.keyboard.press('Meta+a')
+    await btn('Make card').click()
+    const text = p.getByRole('dialog').getByRole('textbox', { name: 'Text', exact: true })
+    await text.getByText('Orthopnea').waitFor()
+    await text.locator('p').first().dblclick({ position: { x: 20, y: 10 } })
+    await btn('Hide').click()
+    await text.getByText('{{c1::Orthopnea}}').waitFor()
+    await shot('03-card')
+    await btn('Add card').click()
+    await p.getByRole('dialog').waitFor({ state: 'detached' })
+    await p.locator('.related').getByText('[...]').waitFor()
+  })
+  await step('schema outline builds a tree', async () => {
+    await call('createItem', 'schema', { title: 'Acute kidney injury', systems: ['renal'], specialty: 'nephrology' }).then(r => p.evaluate(id => { location.hash = '#/item/' + id }, r.value))
+    await p.getByRole('textbox', { name: 'Branch, level 1' }).first().click()
+    for (const [t, k] of [['Acute kidney injury', 'Enter,Tab'], ['Prerenal', 'Enter,Tab'], ['Hypovolemia', 'Enter'], ['Cardiorenal', 'Enter,Shift+Tab'], ['Intrinsic', 'Enter,Tab'], ['ATN', 'Enter'], ['Glomerular', 'Enter,Shift+Tab'], ['Postrenal', '']]) { await p.keyboard.type(t); for (const x of k.split(',').filter(Boolean)) await p.keyboard.press(x) }
+    assert.equal(await p.locator('.map > ul > li > ul > li').count(), 3)
+    await shot('04-schema')
+  })
+  await step('add an article from a PDF and quote it', async () => {
+    await p.evaluate(() => { location.hash = '#/library' })
+    await p.locator('.head input[type=file]').setInputFiles(pdfPath)
+    await p.locator('.textLayer span', { hasText: 'Loop diuretics' }).waitFor()
+    assert.equal(await p.getByRole('textbox', { name: 'Title' }).inputValue(), 'Sample trial of diuretics in heart failure')
+    await p.locator('.textLayer span', { hasText: 'Loop diuretics' }).evaluate(el => { const r = document.createRange(); r.selectNodeContents(el); getSelection().removeAllRanges(); getSelection().addRange(r); el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })) })
+    await p.locator('.float.primary').click()
+    await p.getByText('sample.pdf, page 1').waitFor()
+    await shot('05-pdf')
+    await p.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
+  })
+  await step('library and search', async () => {
+    await p.evaluate(() => { location.hash = '#/library' })
+    await p.locator('.entry-row').nth(2).waitFor(); await shot('06-library')
+    await p.locator('.find').click(); await p.keyboard.type('potassium creat')
+    await p.getByRole('dialog').getByRole('button', { name: /Sample trial/ }).waitFor(); await shot('07-search'); await p.keyboard.press('Escape'); await p.getByRole('dialog').waitFor({ state: 'detached' })
+  })
+  await step('study with the keyboard, undo, siblings', async () => {
+    await call('saveNote', { type: 'reversed', fields: { front: 'Beck triad', back: 'Hypotension, muffled heart sounds, raised JVP' }, deckId: 1 })
+    await p.evaluate(() => { location.hash = '#/study' })
+    await p.locator('.face').waitFor()
+    await p.keyboard.press('Space'); await p.locator('.rate').waitFor(); await shot('08-answer')
+    await p.keyboard.press('4')
+    await p.getByText('Beck triad').waitFor()
+    await p.keyboard.press('Meta+z')
+    await p.locator('.face', { hasText: 'raised JVP, S3' }).waitFor()
+    await p.keyboard.press('Space'); await p.keyboard.press('4')
+    await p.getByText('Beck triad').waitFor()
+    await p.keyboard.press('Space'); await p.keyboard.press('4')
+    await p.getByRole('heading', { name: 'You are caught up' }).waitFor()
+  })
+  await step('image occlusion', async () => {
+    await btn('Done').click()
+    await p.locator('.hero').getByRole('button', { name: 'New card' }).click()
+    await p.getByRole('radio', { name: 'Label an image' }).click()
+    const png = Buffer.from(await p.evaluate(async () => { const c = document.createElement('canvas'); c.width = 600; c.height = 300; const x = c.getContext('2d'); x.fillStyle = '#cde'; x.fillRect(0, 0, 600, 300); x.fillStyle = '#123'; x.font = '30px sans-serif'; x.fillText('Aorta', 80, 80); x.fillText('Left ventricle', 330, 220); return c.toDataURL().split(',')[1] }), 'base64')
+    await p.locator('.drop input').setInputFiles({ name: 'heart.png', mimeType: 'image/png', buffer: png })
+    const b = await p.locator('.occ.edit img').boundingBox()
+    for (const [x, y, w, h] of [[0.1, 0.14, 0.2, 0.18], [0.53, 0.6, 0.35, 0.2]]) { await p.mouse.move(b.x + b.width * x, b.y + b.height * y); await p.mouse.down(); await p.mouse.move(b.x + b.width * (x + w), b.y + b.height * (y + h), { steps: 4 }); await p.mouse.up() }
+    await p.getByText('Makes 2 cards').waitFor(); await shot('09-occlusion')
+    await btn('Add card').click(); await p.getByRole('dialog').waitFor({ state: 'detached' })
+  })
+  await step('browse, select, suspend, undo', async () => {
+    await p.locator('.rail').getByRole('button', { name: 'Browse' }).click()
+    await p.locator('.grid tbody tr').first().click(); await p.locator('.detail .face').waitFor(); await shot('10-browse')
+    await p.locator('.actions').getByRole('button', { name: 'Suspend' }).click()
+    await p.locator('tr.off').waitFor()
+    await p.locator('.toasts').getByRole('button', { name: 'Undo' }).click()
+    await p.locator('tr.off').waitFor({ state: 'detached' })
+    await p.getByLabel('Status').selectOption('is:new'); assert.equal((await call('browse', 'is:new')).value.total, 3)
+    await call('browse', 'is:bogus').then(r => assert.match(r.error, /not something/))
+  })
+  await step('deck options', async () => {
+    await p.locator('.rail').getByRole('button', { name: 'Cards' }).click(); await shot('11-decks')
+    await p.getByRole('button', { name: 'Options for My cards' }).click()
+    await p.getByRole('checkbox', { name: /own study settings/ }).check()
+    await p.getByLabel(/Learning steps/).fill('1m banana'); await btn('Save').click()
+    await p.getByText('"banana" is not a step').waitFor()
+    await p.getByLabel(/Learning steps/).fill('2m 15m 1d'); await shot('12-options'); await btn('Save').click()
+    await p.getByRole('dialog').waitFor({ state: 'detached' })
+    assert.deepEqual((await call('decks')).value[0].options.learningSteps, [2, 15, 1440])
+  })
+  await step('progress, settings, backup and restore', async () => {
+    await p.locator('.rail').getByRole('button', { name: 'Progress' }).click(); await p.getByText('answers today').waitFor(); await shot('13-progress')
+    await p.locator('.rail').getByRole('button', { name: 'Settings' }).click()
+    await btn('Back up now').click(); await p.getByText('Backup saved').waitFor(); await shot('14-settings')
+    await btn('Restore').first().click(); await p.getByRole('dialog').getByRole('button', { name: 'Restore' }).click(); await p.getByText('Backup restored').waitFor()
+  })
+  }
+  if (part !== 'core') {
+  await call('createItem', 'note', { title: 'Sample trial of diuretics in heart failure', systems: ['cardiovascular'], sections: [{ key: 'notes', label: 'Notes', html: '<p>Loop diuretics relieve congestion in acute heart failure. Check potassium and creatinine every day.</p>' }] })
+  await step('free model is the default and offered both ways', async () => {
+    await btn('Ask').click(); await p.getByRole('heading', { name: 'Choose a free model to start' }).waitFor()
+    assert.equal(await p.getByRole('radiogroup', { name: 'Free model' }).getByRole('button', { name: 'Download' }).count(), 2); await shot('20-gate')
+  })
+  await step('connect an outside model with a key', async () => {
+    await p.locator('.rail').getByRole('button', { name: 'Settings' }).click()
+    await p.getByRole('radio', { name: 'My own API key' }).click(); await shot('21-own')
+    await p.getByLabel('Service').selectOption('custom')
+    await p.getByLabel(/Web address/).fill('http://example.com/v1'); await p.getByLabel(/API key/).fill('good-key'); await btn('Connect').click()
+    await p.getByText(/must start with https/).waitFor()
+    await p.getByLabel(/Web address/).fill(fake.url); await p.getByLabel(/API key/).fill('bad'); await btn('Connect').click()
+    await p.getByText(/refused your API key/).waitFor()
+    await p.getByLabel(/API key/).fill('good-key'); await btn('Connect').click()
+    await p.getByLabel('Model', { exact: true }).selectOption('fake-small'); await shot('22-connected')
+    assert.equal((await call('settings')).value.models.custom, 'fake-small')
+    assert.ok(!JSON.stringify(await p.evaluate(() => window.bridge.ai('status', []))).includes('good-key'))
+  })
+  await step('ask the library, open the passage, save', async () => {
+    await btn('Ask').click(); await p.getByLabel('Your question').fill('How is congestion relieved in heart failure?'); await p.keyboard.press('Enter')
+    await p.locator('.passages').waitFor(); assert.equal(await p.locator('.answer li').count(), 1); await p.locator('.answer sup').first().click(); await p.locator('.passages details[open] .quote').waitFor(); await shot('23-ask')
+    await btn('Save to library').click(); await p.getByText('Saved to your library').waitFor()
+    await p.locator('.exchange').getByRole('button', { name: 'Ask Claude' }).click()
+    await p.locator('.pastebox').fill('## Bottom line\n\nUse **diuretics**.\n\n<img src=x onerror=alert(1)>\n\n| Drug | Dose |\n|---|---|\n| A | B |'); await shot('24-paste')
+    await p.getByRole('dialog').getByRole('button', { name: 'Save to library' }).click()
+    await p.locator('.ProseMirror strong', { hasText: 'diuretics' }).waitFor(); await p.locator('.ProseMirror table').waitFor(); assert.ok(!JSON.stringify(await Promise.all((await call('items', {})).value.map(i => call('item', i.id)))).includes('onerror')); await shot('25-saved')
+  })
+  await step('draft cards from an article and approve them', async () => {
+    const id = (await call('items', {})).value.find(i => i.title.startsWith('Sample trial')).id
+    await p.evaluate(i => { location.hash = '#/item/' + i }, id)
+    await btn('Draft cards').click(); await p.getByLabel(/How many/).waitFor(); await shot('26-draft'); await p.getByRole('dialog').getByRole('button', { name: 'Draft cards' }).click()
+    await p.locator('.toasts').getByRole('button', { name: 'Review' }).click()
+    await p.getByText('Draft 1 of 2').waitFor(); await shot('27-approve')
+    await p.keyboard.press('a'); await p.getByText('Draft 1 of 1').waitFor()
+    await p.keyboard.press('x'); await p.getByRole('heading', { name: 'No drafts waiting' }).waitFor()
+    assert.equal((await call('browse', `item:${id}`)).value.total, 1)
+  })
+  await step('practice, raise the difficulty, miss one', async () => {
+    await p.locator('.rail').getByRole('button', { name: 'Practice' }).click(); await shot('28-practice')
+    await p.getByRole('radio', { name: /^Intern/ }).click(); await p.getByLabel('Organ system').selectOption('cardiovascular'); await btn('Start practice').click()
+    await p.locator('.stem').waitFor(); await shot('29-question')
+    const right = await p.locator('.options button').evaluateAll(b => b.findIndex(x => x.textContent.includes('loop diuretic')))
+    await p.keyboard.press('abcde'[(right + 1) % 5]); await p.keyboard.press('Enter'); await p.getByText('Not this time').waitFor(); await shot('30-missed')
+    await p.getByLabel('Difficulty').selectOption('4'); await p.keyboard.press('Tab'); await btn('Next question').click(); await p.locator('.stem').waitFor()
+    assert.ok(requests.at(-1).body && requests.some(r => r.body.includes('Attending level')))
+    const again = await p.locator('.options button').evaluateAll(b => b.findIndex(x => x.textContent.includes('loop diuretic')))
+    await p.locator('.options button').nth(again).click(); await btn('Check answer').click(); await p.getByText('Correct', { exact: true }).waitFor()
+    await btn('End practice').click(); await p.getByRole('heading', { name: '1 of 2 right' }).waitFor(); await shot('31-summary')
+    await btn('Review drafts').click(); await p.getByText('Draft 1 of 1').waitFor(); await btn('Cards').first().click()
+    await p.locator('.rail').getByRole('button', { name: 'Practice' }).click(); await p.getByText('1 of 2 right').waitFor(); await shot('32-progress')
+  })
+  }
+  if (process.env.E2E_AFTER) await (await import(process.env.E2E_AFTER)).default({ p, step, shot, btn, call, assert, app, dir })
+  await step('dark mode and today', async () => { await btn('Today').click(); await shot('15-today'); await p.emulateMedia({ colorScheme: 'dark' }); await shot('16-dark') })
+  assert.deepEqual(errors, [])
+  console.log(part + ' passed')
+} finally {
+  if (errors.length) console.log('page errors', errors)
+  fake.stop()
+  await app.close().catch(() => {})
+  rmSync(dir, { recursive: true, force: true })
+}

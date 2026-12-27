@@ -1,0 +1,27 @@
+import { createServer } from 'node:http'
+export const requests: { url: string; auth?: string; body: string }[] = []
+const reply = (b: any) => {
+  const sys = b.messages[0].content, user = b.messages.at(-1).content
+  if (/spaced-repetition/.test(sys)) return JSON.stringify({ cards: [
+    { type: 'cloze', front: 'In acute heart failure, congestion is relieved by {{c1::loop diuretics}}.', back: 'They act on the thick ascending limb.', quote: 'Loop diuretics relieve congestion in acute heart failure.' },
+    { type: 'question', front: 'Which two labs are checked daily during diuresis?', back: 'Potassium and creatinine', quote: 'Check potassium and creatinine every day.' },
+    { type: 'question', front: 'What is the dose of furosemide?', back: '40 mg', quote: 'Give furosemide 40 mg intravenously twice a day.' }] })
+  if (/checking an exam question/.test(sys)) return JSON.stringify({ reasoning: 'Congestion.', answer: user.match(/^([A-E])\. Intravenous loop diuretic$/m)?.[1] ?? 'none' })
+  if (/single-best-answer/.test(sys)) return JSON.stringify({ stem: 'A 68-year-old man with ischemic cardiomyopathy has three days of worsening breathlessness and leg swelling. Blood pressure is 142/84 mm Hg, pulse 96/min and oxygen saturation 90% on room air. The jugular veins are distended and there are crackles to the mid lungs.', question: 'What is the most appropriate next step?', correct: 'Intravenous loop diuretic', correct_why: 'He is congested and well perfused.', wrong: ['Intravenous dobutamine', 'Normal saline bolus', 'Oral metoprolol increase', 'Urgent coronary bypass'].map(option => ({ option, why: 'He is warm and wet, so this does not treat the problem.' })), explanation: 'Warm and wet heart failure is treated by removing fluid.', teaching_point: 'Congested and well perfused means diuretic first.', card: 'A warm and wet patient with heart failure needs a {{c1::loop diuretic}} first.' })
+  return /Answer only from/.test(sys) ? 'Use a **loop diuretic** to relieve congestion [1].\n\n- Check potassium and creatinine every day [1, 9]' : 'This is well established, but check a current guideline.'
+}
+export const start = () => new Promise<{ url: string; stop: () => void }>(ok => {
+  const s = createServer((req, res) => {
+    let body = ''
+    req.on('data', c => { body += c }).on('end', () => {
+      requests.push({ url: req.url!, auth: req.headers.authorization, body })
+      if (req.headers.authorization !== 'Bearer good-key') { res.writeHead(401, { 'content-type': 'application/json' }); return res.end('{"error":{"message":"bad key"}}') }
+      if (req.url!.endsWith('/models')) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ object: 'list', data: [{ id: 'fake-large', object: 'model' }, { id: 'fake-small', object: 'model' }] })) }
+      const text = reply(JSON.parse(body))
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      for (let i = 0; i < text.length; i += 40) res.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', choices: [{ index: 0, delta: { content: text.slice(i, i + 40) }, finish_reason: null }] })}\n\n`)
+      res.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`)
+      res.end()
+    })
+  }).listen(0, '127.0.0.1', () => ok({ url: `http://127.0.0.1:${(s.address() as { port: number }).port}/v1`, stop: () => { s.closeAllConnections(); s.close() } }))
+})

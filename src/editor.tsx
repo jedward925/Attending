@@ -1,0 +1,98 @@
+import { useEffect, useRef, useState } from 'react'
+import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react'
+import StarterKit from '@tiptap/starter-kit'
+import { TableKit } from '@tiptap/extension-table'
+import Image from '@tiptap/extension-image'
+import Highlight from '@tiptap/extension-highlight'
+import Placeholder from '@tiptap/extension-placeholder'
+import { Bold, Heading, Highlighter, ImageIcon, Italic, Link2, List, ListOrdered, Quote, Table as TableIcon, Underline, EyeOff, Rows3, Columns3, Trash2 } from 'lucide-react'
+import { api, attempt } from './api.ts'
+import { clean, Dialog, KindIcon } from './ui.tsx'
+import type { ItemKind } from '../core/types.ts'
+
+export async function storeImage(f: File) { return attempt(async () => api.saveImage(new Uint8Array(await f.arrayBuffer()), f.type)) }
+
+async function insertImages(ed: Editor, files: File[]) { for (const f of files) { const src = await storeImage(f); if (src) ed.chain().focus().setImage({ src }).run() } }
+const images = (l?: FileList | null) => [...(l ?? [])].filter(f => f.type.startsWith('image/'))
+
+export function hide(ed: Editor, same = false) {
+  const { from, to, empty } = ed.state.selection
+  if (empty) return false
+  const used = [...ed.state.doc.textBetween(0, ed.state.doc.content.size, ' ').matchAll(/\{\{c(\d+)::/g)].map(m => +m[1])
+  const n = used.length ? Math.max(...used) + (same ? 0 : 1) : 1
+  return ed.chain().focus().command(({ tr }) => { tr.insertText('}}', to).insertText(`{{c${n}::`, from); return true }).run()
+}
+
+export function RichText({ html, onChange, placeholder, label, cloze, autoFocus, onReady }: { html: string; onChange: (html: string) => void; placeholder?: string; label: string; cloze?: boolean; autoFocus?: boolean; onReady?: (e: Editor) => void }) {
+  const change = useRef(onChange); change.current = onChange
+  const [linking, setLinking] = useState(false)
+  const last = useRef(html)
+  const ed = useEditor({
+    extensions: [StarterKit.configure({ link: { openOnClick: false, autolink: true, isAllowedUri: u => /^(https?:|mailto:|#\/)/i.test(u) } }), TableKit.configure({ table: { resizable: false } }), Image, Highlight, Placeholder.configure({ placeholder: placeholder ?? '' })],
+    content: clean(html), autofocus: autoFocus ? 'end' : false,
+    editorProps: {
+      attributes: { 'aria-label': label, role: 'textbox', 'aria-multiline': 'true', class: 'html' },
+      handlePaste: (_, e) => { const f = images(e.clipboardData?.files); if (f.length && ed) { insertImages(ed, f); return true } return false },
+      handleDrop: (_, e) => { const f = images((e as DragEvent).dataTransfer?.files); if (f.length && ed) { e.preventDefault(); insertImages(ed, f); return true } return false },
+      handleClick: (_, __, e) => { const a = (e.target as HTMLElement).closest('a'); const h = a?.getAttribute('href'); if (!h) return false; if (h.startsWith('#/')) { location.hash = h; return true } if (e.metaKey) { window.open(h); return true } return false },
+    },
+    onUpdate: ({ editor }) => { const v = editor.isEmpty ? '' : editor.getHTML(); last.current = v; change.current(v) },
+  })
+  useEffect(() => { if (ed) onReady?.(ed) }, [ed])
+  useEffect(() => { if (ed && html !== last.current) { last.current = html; ed.commands.setContent(clean(html), { emitUpdate: false }) } }, [html, ed])
+  if (!ed) return null
+  return (
+    <div className="rich" onKeyDown={e => { if (cloze && e.metaKey && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); hide(ed, e.altKey) } }}>
+      <Bar ed={ed} cloze={cloze} onLink={() => setLinking(true)} />
+      <EditorContent editor={ed} />
+      {linking && <LinkPicker onClose={() => setLinking(false)} onPick={(href, title) => { setLinking(false); const c = ed.chain().focus(); if (ed.state.selection.empty) c.insertContent({ type: 'text', text: title, marks: [{ type: 'link', attrs: { href } }] }).run(); else c.setLink({ href }).run() }} />}
+    </div>
+  )
+}
+
+function Bar({ ed, cloze, onLink }: { ed: Editor; cloze?: boolean; onLink: () => void }) {
+  const file = useRef<HTMLInputElement>(null)
+  const s = useEditorState({ editor: ed, selector: ({ editor: e }) => ({ b: e.isActive('bold'), i: e.isActive('italic'), u: e.isActive('underline'), h: e.isActive('highlight'), hd: e.isActive('heading'), ul: e.isActive('bulletList'), ol: e.isActive('orderedList'), q: e.isActive('blockquote'), t: e.isActive('table'), sel: !e.state.selection.empty }) })
+  const B = ({ on, label, run, children, off }: { on?: boolean; label: string; run: () => void; children: React.ReactNode; off?: boolean }) => <button type="button" className="tool" tabIndex={-1} aria-label={label} title={label} aria-pressed={on} disabled={off} onMouseDown={e => e.preventDefault()} onClick={run}>{children}</button>
+  const c = () => ed.chain().focus()
+  return (
+    <div className="bar" role="toolbar" aria-label="Formatting">
+      {cloze && <button type="button" className="tool text" title="Hide the selected text (⌘⇧C)" disabled={!s.sel} onMouseDown={e => e.preventDefault()} onClick={() => hide(ed)}><EyeOff size={15} />Hide</button>}
+      <B on={s.b} label="Bold" run={() => c().toggleBold().run()}><Bold size={15} /></B>
+      <B on={s.i} label="Italic" run={() => c().toggleItalic().run()}><Italic size={15} /></B>
+      <B on={s.u} label="Underline" run={() => c().toggleUnderline().run()}><Underline size={15} /></B>
+      <B on={s.h} label="Highlight" run={() => c().toggleHighlight().run()}><Highlighter size={15} /></B>
+      <B on={s.hd} label="Heading" run={() => c().toggleHeading({ level: 3 }).run()}><Heading size={15} /></B>
+      <B on={s.ul} label="Bulleted list" run={() => c().toggleBulletList().run()}><List size={15} /></B>
+      <B on={s.ol} label="Numbered list" run={() => c().toggleOrderedList().run()}><ListOrdered size={15} /></B>
+      <B on={s.q} label="Quote" run={() => c().toggleBlockquote().run()}><Quote size={15} /></B>
+      <B label="Link to an entry or website" run={onLink}><Link2 size={15} /></B>
+      <B label="Add image" run={() => file.current?.click()}><ImageIcon size={15} /></B>
+      {s.t ? <><B label="Add row" run={() => c().addRowAfter().run()}><Rows3 size={15} /></B><B label="Add column" run={() => c().addColumnAfter().run()}><Columns3 size={15} /></B><B label="Delete table" run={() => c().deleteTable().run()}><Trash2 size={15} /></B></>
+        : <B label="Add table" run={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}><TableIcon size={15} /></B>}
+      <input ref={file} type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden onChange={e => { insertImages(ed, images(e.target.files)); e.target.value = '' }} />
+    </div>
+  )
+}
+
+function LinkPicker({ onClose, onPick }: { onClose: () => void; onPick: (href: string, title: string) => void }) {
+  const [q, setQ] = useState('')
+  const [hits, setHits] = useState<{ id: number; title: string; kind: ItemKind }[]>([])
+  useEffect(() => {
+    let live = true
+    const load = async () => { const r = q.trim() ? (await api.search(q)).filter(x => x.kind === 'item').map(x => ({ id: x.ref, title: x.title, kind: x.itemKind! })) : (await api.items({})).slice(0, 12); if (live) setHits(r) }
+    attempt(load())
+    return () => { live = false }
+  }, [q])
+  const web = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/\S*)?$/i.test(q.trim()) ? (/^https?:/i.test(q.trim()) ? q.trim() : 'https://' + q.trim()) : ''
+  return (
+    <Dialog title="Link to" onClose={onClose}>
+      <input data-focus aria-label="Find an entry or paste a web address" placeholder="Find an entry or paste a web address" value={q} onChange={e => setQ(e.target.value)} />
+      <div className="picklist">
+        {web && <button onClick={() => onPick(web, q.trim())}><Link2 size={16} />{web}</button>}
+        {hits.map(h => <button key={h.id} onClick={() => onPick(`#/item/${h.id}`, h.title || 'Untitled')}><KindIcon kind={h.kind} />{h.title || 'Untitled'}</button>)}
+        {!web && !hits.length && <p className="quiet">No entry matches.</p>}
+      </div>
+    </Dialog>
+  )
+}
