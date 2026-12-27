@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { FileText, Pin, Plus, Search, SquareStack, Trash2, Upload } from 'lucide-react'
 import { KINDS, SPECIALTIES, SYSTEMS, kindOf, specialtyName, systemName } from '../core/taxonomy.ts'
-import type { ItemKind } from '../core/types.ts'
+import type { ItemKind, ItemSummary } from '../core/types.ts'
 import { api, attempt, go, refresh, toast, useData } from './api.ts'
 import { ago, Confirm, Dialog, KindIcon, plural, Seg, SystemIcon } from './ui.tsx'
 import { addPdf } from './item.tsx'
@@ -9,6 +9,8 @@ import { PaperSearch } from './learn.tsx'
 import { useAi } from './ai.tsx'
 import { fillingAll, startFillAll } from './beside.tsx'
 import { ai } from './api.ts'
+import { ByType } from './papers.tsx'
+import { GROUPS } from '../core/studies.ts'
 
 const CASE = /C\s*a\s*s\s*e\s+\d+\s*-\s*20\d\d|C\s*a\s*s\s*e\s*R\s*e\s*c\s*o\s*r\s*d\s*s\s+o\s*f|P\s*r\s*e\s*s\s*e\s*n\s*t\s*a\s*t\s*i\s*o\s*n\s+o\s*f\s+C\s*a\s*s\s*e|\bCase Report\b/
 
@@ -41,7 +43,8 @@ export function NewEntry({ onClose, preset }: { onClose: () => void; preset?: ob
 }
 
 export function LibraryPage({ q, group, setGroup, onNew }: { q: URLSearchParams; group: 'system' | 'specialty'; setGroup: (g: 'system' | 'specialty') => void; onNew: (preset?: object) => void }) {
-  const kind = (q.get('kind') || undefined) as ItemKind | undefined, trashed = q.get('trash') === '1'
+  const asked = q.get('kind') || undefined, trashed = q.get('trash') === '1'
+  const kind = (asked === 'case' || asked === 'article' ? 'papers' : asked) as ItemKind | 'papers' | undefined, type = asked === 'case' ? 'case' : q.get('type') || undefined
   const system = q.get('system') || undefined, specialty = q.get('specialty') || undefined
   const [sort, setSort] = useState<'modified' | 'title'>('modified')
   const [items] = useData(() => api.items({ kind, system, specialty, trashed, sort }), [kind, system, specialty, trashed, sort])
@@ -50,13 +53,20 @@ export function LibraryPage({ q, group, setGroup, onNew }: { q: URLSearchParams;
   const [papers, setPapers] = useState(false)
   const [ask, setAsk] = useState(false)
   const [waiting] = useData(() => api.waiting(), []), model = useAi(), all = fillingAll.use(), [sure, setSure] = useState(false)
-  const to = (p: Record<string, string | undefined>) => { const n = new URLSearchParams(Object.entries({ kind, system, specialty, ...p }).filter(x => x[1]) as [string, string][]); go('library?' + n) }
+  const to = (p: Record<string, string | undefined>) => { const n = new URLSearchParams(Object.entries({ kind, type, system, specialty, ...p }).filter(x => x[1]) as [string, string][]); go('library?' + n) }
   const cats = group === 'system' ? SYSTEMS : SPECIALTIES, cur = group === 'system' ? system : specialty
   const tally = (group === 'system' ? o?.systems : o?.specialties) ?? {}
   const pick = (id?: string) => to(group === 'system' ? { system: id, specialty: undefined } : { specialty: id, system: undefined })
   const title = trashed ? 'Trash' : system ? (system === 'none' ? 'No organ system yet' : systemName(system)) : specialty ? (specialty === 'none' ? 'No specialty yet' : specialtyName(specialty)) : 'Library'
   const preset = { ...(system && system !== 'none' ? { systems: [system] } : {}), ...(specialty && specialty !== 'none' ? { specialty } : {}) }
   const due = cur ? tally[cur]?.due ?? 0 : 0
+  const row = (i: ItemSummary) => (
+    <div className="entry-row" key={i.id}>
+      {kind === 'script' && <input type="checkbox" aria-label={`Compare ${i.title}`} checked={compare.includes(i.id)} onChange={e => setCompare(c => e.target.checked ? [...c, i.id].slice(-3) : c.filter(x => x !== i.id))} />}
+      <button onClick={() => go('item/' + i.id)}><KindIcon kind={i.kind} size={19} /><span><b>{i.pinned && <Pin size={13} aria-label="Pinned" />}{i.title || 'Untitled'}</b><small>{i.excerpt || kindOf(i.kind).name}</small></span>
+        <span className="side"><small>{i.systems.map(systemName).join(', ')}</small><small>{i.files > 0 && <FileText size={12} aria-label="Has PDF" />}{i.cards > 0 && `${plural(i.cards, 'card')} · `}{(i.kind === 'article' || i.kind === 'case') && i.tags.includes('to-read') ? 'To read' : ago(i.modified)}</small></span></button>
+    </div>
+  )
   return (
     <div className="split" onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault() }} onDrop={e => { const f = [...e.dataTransfer.files].filter(x => x.type === 'application/pdf'); if (f.length) { e.preventDefault(); importPdfs(f, preset) } }}>
       <aside className="filter">
@@ -75,20 +85,16 @@ export function LibraryPage({ q, group, setGroup, onNew }: { q: URLSearchParams;
             <button onClick={() => setPapers(true)}><Search size={15} />Find articles</button>
             <label className="button"><Upload size={15} />Add PDFs<input type="file" accept="application/pdf" multiple hidden onChange={e => { importPdfs([...(e.target.files ?? [])], preset); e.target.value = '' }} /></label>
             <button className="primary" onClick={() => onNew(preset)}><Plus size={16} />New entry</button></>}</div></div>
-        {!trashed && <div className="row apart"><div className="tabs" role="group" aria-label="Kind"><button aria-pressed={!kind} onClick={() => to({ kind: undefined })}>All</button>{KINDS.map(k => <button key={k.id} aria-pressed={kind === k.id} onClick={() => to({ kind: k.id })}>{k.plural}</button>)}</div>
+        {!trashed && <div className="row apart"><div className="tabs" role="group" aria-label="Kind"><button aria-pressed={!kind} onClick={() => to({ kind: undefined, type: undefined })}>All</button>{KINDS.filter(k => k.id !== 'case').map(k => { const v = k.id === 'article' ? 'papers' : k.id; return <button key={v} aria-pressed={kind === v} onClick={() => to({ kind: v, type: undefined })}>{v === 'papers' ? 'Articles and cases' : k.plural}</button> })}</div>
           <label className="inline">Sort <select value={sort} onChange={e => setSort(e.target.value as 'modified')}><option value="modified">Last edited</option><option value="title">Title</option></select></label></div>}
-        {!trashed && !cur && (!kind || kind === 'case' || kind === 'article') && model?.ready && (all.job || !!waiting?.length) && <div className="notice row wrap">{all.job ? <><progress value={all.done} max={all.of || 1} aria-label="Filling in entries" /><span className="grow">{all.of ? `Filling in ${Math.min(all.done + 1, all.of)} of ${all.of}` : 'Starting'}. You can keep working.</span><button onClick={() => ai.cancel(all.job)}>Stop</button></>
-          : <><span className="grow">{plural(waiting!.length, 'case or article has', 'cases and articles have')} empty sections that can be filled in from the paper.</span><button onClick={() => model.provider === 'local' ? startFillAll() : setSure(true)}>Fill them in</button></>}</div>}
+        {!trashed && !cur && (!kind || kind === 'papers') && model?.ready && (all.job || !!waiting?.length) && <div className="notice row wrap">{all.job ? <><progress value={all.done} max={all.of || 1} aria-label="Filling in entries" /><span className="grow">{all.of ? `Filling in ${Math.min(all.done + 1, all.of)} of ${all.of}` : 'Starting'}. You can keep working.</span><button onClick={() => ai.cancel(all.job)}>Stop</button></>
+          : <><span className="grow">{plural(waiting!.length, 'case or article', 'cases and articles')} can be filled in or summarized from the paper.</span><button onClick={() => model.provider === 'local' ? startFillAll() : setSure(true)}>Fill them in</button></>}</div>}
         {kind === 'script' && !!items?.length && <p className="quiet">Tick two or three scripts to compare them side by side. {compare.length > 1 && <button onClick={() => go('compare?ids=' + compare.join(','))}>Compare {compare.length}</button>}</p>}
-        <div className="list">{items?.map(i => (
-          <div className="entry-row" key={i.id}>
-            {kind === 'script' && <input type="checkbox" aria-label={`Compare ${i.title}`} checked={compare.includes(i.id)} onChange={e => setCompare(c => e.target.checked ? [...c, i.id].slice(-3) : c.filter(x => x !== i.id))} />}
-            <button onClick={() => go('item/' + i.id)}><KindIcon kind={i.kind} size={19} /><span><b>{i.pinned && <Pin size={13} aria-label="Pinned" />}{i.title || 'Untitled'}</b><small>{i.excerpt || kindOf(i.kind).name}</small></span>
-              <span className="side"><small>{i.systems.map(systemName).join(', ')}</small><small>{i.files > 0 && <FileText size={12} aria-label="Has PDF" />}{i.cards > 0 && `${plural(i.cards, 'card')} · `}{ago(i.modified)}</small></span></button>
-          </div>))}</div>
+        {kind === 'papers' && !trashed && !!items?.length && <div className="chips types" role="group" aria-label="Type of paper"><button className={'chip' + (type ? '' : ' on')} aria-pressed={!type} onClick={() => to({ type: undefined })}>Every type<em>{items.length}</em></button>{GROUPS.map(g => { const n = items.filter(i => g.types.includes(i.study)).length; return n > 0 && <button key={g.id} className={'chip' + (type === g.id ? ' on' : '')} aria-pressed={type === g.id} onClick={() => to({ type: g.id })}>{g.name}<em>{n}</em></button> })}</div>}
+        {kind === 'papers' && !trashed ? <ByType items={(items ?? []).filter(i => !type || GROUPS.find(g => g.id === type)?.types.includes(i.study))} row={row} /> : <div className="list">{items?.map(row)}</div>}
         {items && !items.length && <div className="empty">{trashed ? <p>The trash is empty.</p> : <><p>{cur || kind ? 'Nothing here yet.' : 'Your library is empty. Start with something you saw or read today, or drop a PDF here.'}</p><button onClick={() => onNew(preset)}><Plus size={15} />New entry</button></>}</div>}
       </div>
-      {sure && <Confirm title="Fill these in with your connected service?" body={`The text of ${plural(waiting?.length ?? 0, 'paper')} will be sent to the service you connected, and it may charge you for it. The free model does this on your Mac at no cost.`} action="Send and fill in" onClose={() => setSure(false)} onYes={startFillAll} />}
+      {sure && <Confirm title="Fill these in with your connected service?" body={`The text of ${plural(waiting?.length ?? 0, 'paper')} will be sent to the service you connected, sometimes with your notes on it, and it may charge you for it. The free model does this on your Mac at no cost.`} action="Send and fill in" onClose={() => setSure(false)} onYes={startFillAll} />}
       {papers && <PaperSearch onClose={() => setPapers(false)} />}
       {ask && <Confirm title="Empty the trash?" body="These entries and their PDFs will be deleted for good. Cards made from them stay." action="Empty trash" onClose={() => setAsk(false)} onYes={async () => { await attempt(api.emptyTrash()); refresh(); go('library') }} />}
     </div>

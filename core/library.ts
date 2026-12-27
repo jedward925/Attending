@@ -2,6 +2,7 @@ import type { Db } from './db.ts'
 import type { FileRow, Fill, FillLine, Item, ItemKind, ItemPatch, ItemSummary, Section, TreeNode } from './types.ts'
 import { kindOf } from './taxonomy.ts'
 import { strip, tagList, tagText } from './util.ts'
+import { studyOf, type Study } from './studies.ts'
 
 const treeText = (t: TreeNode[]): string => t.map(n => n.text + ' ' + treeText(n.children)).join(' ')
 const READ = (k: ItemKind) => k === 'case' || k === 'article'
@@ -25,16 +26,29 @@ export class Library {
       return id
     })
   }
-  get(id: number): Item & { files: FileRow[]; backlinks: { id: number; title: string; kind: ItemKind }[]; cards: number; fills: Fill[]; waiting: boolean } {
+  get(id: number): Item & { files: FileRow[]; backlinks: { id: number; title: string; kind: ItemKind }[]; cards: number; fills: Fill[]; waiting: boolean; study: Study | '' } {
     const r = this.db.get('select * from items where id=?', id)
     if (!r) throw new Error('That entry no longer exists.')
     const it = this.row(r)
     return {
-      ...it, fills: this.fills(it), waiting: this.gaps(it).length > 0, files: this.db.all(`select id, item_id, name, stored, pages, text<>'' has_text from files where item_id=?`, id),
+      ...it, fills: this.fills(it), waiting: this.gaps(it).length > 0 || this.recapDue(it), study: this.study(it), files: this.db.all(`select id, item_id, name, stored, pages, text<>'' has_text from files where item_id=?`, id),
       backlinks: this.db.all('select i.id, i.title, i.kind from links l join items i on i.id=l.from_id where l.to_id=? and i.trashed=0 order by i.title', id),
       cards: this.db.get(`select count(*) k from notes where item_id=? and status='active'`, id)!.k,
     }
   }
+  private study(it: Item, head?: string): Study | '' {
+    if (!READ(it.kind)) return ''
+    return it.source.study ?? studyOf({ kind: it.kind, title: it.title, text: (head ?? this.db.get('select substr(text,1,9000) t from files where item_id=? limit 1', it.id)?.t) || strip(it.sections.find(s => s.key === 'abstract')?.html ?? '') })
+  }
+  setStudy(id: number, study: Study | '') { if (study) this.db.run(`update items set source=json_set(source, '$.study', ?) where id=?`, study, id) }
+  material(it: Item): (FillLine & { key: string })[] {
+    const paper = this.fills(it).filter(f => f.state !== 'none').flatMap(f => { const now = strip(it.sections.find(s => s.key === f.key)!.html); return f.lines.filter(l => now.includes(l.text)).map(l => ({ ...l, key: f.key })) })
+    if (paper.length >= 3) return paper
+    const own = it.sections.filter(s => s.key !== 'abstract' && s.key !== 'fulltext' && !this.db.get('select 1 x from fills where item_id=? and key=?', it.id, s.key)).flatMap(s => s.html.split(/<\/(?:p|li|h\d|td|summary)>/)).map(h => strip(h).replace(/\s+/g, ' ').trim()).filter(t => t.length > 12).map(text => ({ text, quote: text, page: 0, own: true, key: '' }))
+    return own.reduce((n, l) => n + l.text.length, 0) > 200 ? [...paper, ...own].slice(0, 80) : []
+  }
+  recapDue(it: Item): boolean { return READ(it.kind) && !it.trashed && it.tags.includes('read') && !this.db.get(`select 1 x from fills where item_id=? and key='recap'`, it.id) && this.material(it).length > 0 }
+  dropRecap(id: number) { this.db.run(`update fills set lines='[]' where item_id=? and key='recap'`, id) }
   private fills(it: Item): Fill[] {
     return this.db.all('select * from fills where item_id=?', it.id).map(f => { const now = it.sections.find(s => s.key === f.key)?.html ?? ''; return { key: f.key, lines: JSON.parse(f.lines), model: f.model, made: f.made, state: !f.html || blank(now) ? 'none' : strip(now) === strip(f.html) ? 'filled' : 'edited' } })
   }
@@ -46,7 +60,7 @@ export class Library {
     const done = new Set(this.db.all('select key from fills where item_id=?', it.id).map(r => r.key))
     return kindOf(it.kind).sections().filter(t => !done.has(t.key) && blank(it.sections.find(s => s.key === t.key)?.html ?? ''))
   }
-  waiting(): number[] { return this.db.all(`select * from items where trashed=0 and kind in ('case', 'article') order by modified desc`).map(r => this.row(r)).filter(i => this.gaps(i).length).map(i => i.id) }
+  waiting(): number[] { return this.db.all(`select * from items where trashed=0 and kind in ('case', 'article') order by modified desc`).map(r => this.row(r)).filter(i => this.gaps(i).length || this.recapDue(i)).map(i => i.id) }
   fill(id: number, found: { key: string; lines: FillLine[] }[], model: string): number {
     return this.db.tx(() => {
       const r = this.db.get('select * from items where id=?', id)
@@ -66,6 +80,8 @@ export class Library {
           it.sections.splice(after >= 0 ? after + 1 : first >= 0 ? first : it.sections.filter(s => s.key === 'notes').length, 0, { ...g, html })
         }
       }
+      const recap = found.find(f => f.key === 'recap')
+      if (recap && !this.db.get(`select 1 x from fills where item_id=? and key='recap'`, id)) { this.db.insert('fills', { item_id: id, key: 'recap', html: '', lines: JSON.stringify(recap.lines), model, made: this.now() }); n += recap.lines.length }
       this.db.run('update items set sections=? where id=?', JSON.stringify(it.sections), id)
       this.index(id)
       return n
@@ -76,6 +92,7 @@ export class Library {
       const it = this.row(this.db.get('select * from items where id=?', id)), mine = this.fills(it)
       const drop = new Set(mine.filter(f => f.state === 'filled').map(f => f.key))
       if (drop.size) this.db.run('update items set sections=? where id=?', JSON.stringify(it.sections.map(s => drop.has(s.key) ? { ...s, html: '' } : s)), id)
+      if (!again) this.dropRecap(id)
       if (again) this.db.run(`delete from fills where item_id=? and key in (select value from json_each(?))`, id, JSON.stringify(mine.filter(f => f.state !== 'edited').map(f => f.key)))
       this.index(id)
     })
@@ -121,16 +138,18 @@ export class Library {
     const files = this.db.all('select name, text from files where item_id=?', id)
     this.db.run(`insert into search(kind, ref, title, body) values('item', ?, ?, ?)`, id, it.title, [it.topic, it.tags.join(' ').replace(/[_:]+/g, ' '), strip(html), treeText(it.tree), Object.values(it.source).join(' '), ...files.map(f => f.name + ' ' + f.text)].join(' '))
   }
-  list(f: { kind?: ItemKind; system?: string; specialty?: string; trashed?: boolean; sort?: 'modified' | 'title' } = {}): ItemSummary[] {
+  list(f: { kind?: ItemKind | 'papers'; system?: string; specialty?: string; trashed?: boolean; sort?: 'modified' | 'title' } = {}): ItemSummary[] {
     const where = [f.trashed ? 'i.trashed>0' : 'i.trashed=0'], a: any[] = []
-    if (f.kind) { where.push('i.kind=?'); a.push(f.kind) }
+    if (f.kind === 'papers') where.push(`i.kind in ('case', 'article')`)
+    else if (f.kind) { where.push('i.kind=?'); a.push(f.kind) }
     if (f.specialty) { where.push('i.specialty=?'); a.push(f.specialty === 'none' ? '' : f.specialty) }
     if (f.system === 'none') where.push('not exists(select 1 from item_systems s where s.item_id=i.id)')
     else if (f.system) { where.push('exists(select 1 from item_systems s where s.item_id=i.id and s.system=?)'); a.push(f.system) }
-    return this.db.all(`select i.*, (select count(*) from notes n where n.item_id=i.id and n.status='active') cards, (select count(*) from files x where x.item_id=i.id) files
+    return this.db.all(`select i.*, (select count(*) from notes n where n.item_id=i.id and n.status='active') cards, (select count(*) from files x where x.item_id=i.id) files,
+      case when i.kind in ('case', 'article') then (select substr(x.text,1,9000) from files x where x.item_id=i.id limit 1) end head
       from items i where ${where.join(' and ')} order by i.pinned desc, ${f.sort === 'title' ? 'i.title collate nocase' : 'i.modified desc'}`, ...a).map(r => {
-      const { sections, tree, ...rest } = this.row(r)
-      return { ...rest, cards: r.cards, files: r.files, excerpt: (treeText(tree) + ' ' + strip(sections.map(s => s.html).join(' '))).trim().slice(0, 180) }
+      const { head, ...own } = r, it = this.row(own), { sections, tree, ...rest } = it
+      return { ...rest, study: this.study(it, head ?? ''), cards: r.cards, files: r.files, excerpt: (treeText(tree) + ' ' + strip(sections.map(s => s.html).join(' ').replace(/ ?<a href="#\/item\/\d+\?page=[^>]*>[^<]*<\/a>/g, ''))).trim().slice(0, 180) }
     })
   }
   addFile(itemId: number, name: string, stored: string): number {

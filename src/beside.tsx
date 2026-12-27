@@ -6,6 +6,7 @@ import { kindOf } from '../core/taxonomy.ts'
 import { ai, api, attempt, go, refresh, toast, useData } from './api.ts'
 import { hear, jobId, store } from './ai.tsx'
 import { Html, KindIcon, plural } from './ui.tsx'
+import { Recap } from './papers.tsx'
 
 export const filling = store<{ jobs: Record<number, { job: string; done: number; of: number }>; tried: number[] }>({ jobs: {}, tried: [] })
 export const fillingAll = store({ job: '', done: 0, of: 0 })
@@ -42,10 +43,12 @@ export function Peek({ id, onClose }: { id: number; onClose: () => void }) {
   if (!it) return null
   const covered = (k: string) => it.kind === 'case' && it.tags.includes('to-read') && !show && ANSWERS.includes(k)
   const parts = it.sections.filter(s => s.html && s.key !== 'fulltext'), hidden = parts.some(s => covered(s.key))
+  const recap = it.tags.includes('read') ? it.fills.find(f => f.key === 'recap')?.lines ?? [] : []
   return (
     <section className="peek" aria-label={it.title || 'Untitled'}>
       <div className="row apart"><div className="kindline"><KindIcon kind={it.kind} size={15} />{kindOf(it.kind).name}</div><div className="row"><button onClick={() => go('item/' + id)}>Open</button><button className="icon" aria-label="Close" title="Close" onClick={onClose}><X size={17} /></button></div></div>
       <h2>{it.title || 'Untitled'}</h2>
+      {recap.length > 0 && <div className="recap"><h3>In short</h3><Recap id={id} lines={recap} file={it.files.length > 0} /></div>}
       {it.tree.length > 0 && <div className="html"><Tree tree={it.tree} /></div>}
       {parts.filter(s => !covered(s.key)).map(s => <div key={s.key}>{it.sections.length > 1 && <h3>{s.label}</h3>}<Html html={s.html} /></div>)}
       {hidden && <button onClick={() => setShow(true)}>Show the differential and diagnosis</button>}

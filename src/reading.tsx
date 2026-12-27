@@ -8,6 +8,7 @@ import { ai, api, attempt, go, refresh, toast, useData } from './api.ts'
 import { hear, jobId, store } from './ai.tsx'
 import { PaperRow } from './learn.tsx'
 import { KindIcon, plural, Seg } from './ui.tsx'
+import { ByType } from './papers.tsx'
 
 const finding = store({ job: '', done: 0, of: 1 })
 hear(e => { if (e.kind === 'progress' && e.job === finding.get().job) { finding.set({ done: e.done, of: e.of }); refresh() } })
@@ -34,8 +35,8 @@ export function ReadingPage() {
         <p className="quiet small">Looks for guidelines, reviews and trials in NEJM, JAMA and The Lancet, and in other journals only when those three have nothing new on a topic. Only the names of topics are sent, never your notes. Each search covers the next few topics.</p>
         <Group title="Topics in your notes" list={list.filter(x => x.known)} />
         <Group title="Topics you have not studied yet" list={list.filter(x => !x.known)} />
-      </> : <div className="list">{mine.map(i => <div className="entry-row" key={i.id}><button onClick={() => go('item/' + i.id)}><KindIcon kind={i.kind} size={19} /><span><b>{i.title || 'Untitled'}</b><small>{i.systems.map(systemName).join(', ')}{i.files > 0 && <> <FileText size={12} aria-label="Has PDF" /></>}</small></span></button>{tab === 'to-read' ? <button className="mark" onClick={() => move(i, 'to-read', 'read')}><Check size={15} />Mark as read</button> : <button className="mark" onClick={() => move(i, 'read', 'to-read')}><RotateCcw size={14} />Read again</button>}</div>)}
-        {!mine.length && <p className="quiet">{tab === 'to-read' ? 'Articles you save from the suggestions wait here.' : 'Articles and cases you mark as read show up here.'}</p>}</div>}
+      </> : <><ByType items={mine} row={i => <div className="entry-row" key={i.id}><button onClick={() => go('item/' + i.id)}><KindIcon kind={i.kind} size={19} /><span><b>{i.title || 'Untitled'}</b><small>{i.systems.map(systemName).join(', ')}{i.files > 0 && <> <FileText size={12} aria-label="Has PDF" /></>}</small></span></button>{tab === 'to-read' ? <button className="mark" onClick={() => move(i, 'to-read', 'read')}><Check size={15} />Mark as read</button> : <button className="mark" onClick={() => move(i, 'read', 'to-read')}><RotateCcw size={14} />Read again</button>}</div>} />
+        {!mine.length && <p className="quiet">{tab === 'to-read' ? 'Articles you save from the suggestions wait here.' : 'Articles and cases you mark as read show up here.'}</p>}</>}
     </div>
   )
 }

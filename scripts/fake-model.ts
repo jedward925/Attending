@@ -38,6 +38,7 @@ const reply = (b: any) => {
     }
     return [...sys.matchAll(/^"([a-z-]+)" \(/gm)].map(m => `## ${m[1]}\n${(say[m[1]] ?? []).map(l => `- ${l.text} [${l.from.join(', ')}]`).join('\n')}`).join('\n\n')
   }
+  if (/You write a short reminder/.test(sys)) { const n = (t: string) => user.match(new RegExp(`\\[(\\d+)\\] [^\\n]*${t}`))?.[1] ?? '0'; return `## recap\n- A 60-year-old man had three days of fever and a painful swollen knee. [${n('60-year-old')}]\n- The final diagnosis was septic arthritis. [${n('final diagnosis')}]\n- The knee needed 6 weeks of treatment. [${n('final diagnosis')}]` }
   if (/You check a summary against/.test(sys)) return [...user.matchAll(/^Line (\d+): (.*)$/gm)].map(m => `Line ${m[1]}: ${/^Gout was the final/.test(m[2]) ? 'wrong, the source says septic arthritis' : 'ok'}`).join('\n')
   if (/file new facts into the right place/.test(sys)) return JSON.stringify({ additions: [{ passage: 2, page: 1, heading: 1 }, { passage: 1, page: 1, heading: 1 }, { passage: 90, page: 1, heading: 1 }] })
   if (/find disagreements/.test(sys)) { const n = +(user.match(/Passage (\d): Add acetazolamide/)?.[1] ?? 0); return JSON.stringify({ checks: [{ passage: 1, passage_says: 'x', note_says: 'nothing', conflict: true }, { passage: n, passage_says: '500 mg', note_says: '250 mg', conflict: true }] }) }

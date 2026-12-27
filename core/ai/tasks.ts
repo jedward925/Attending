@@ -8,7 +8,8 @@ import { answerParts, type AnswerPart } from './answer.ts'
 import { strip } from '../util.ts'
 import { parseJson, parseList, type Request } from './providers.ts'
 import { body } from '../paper.ts'
-import { fillFrom, type Dropped } from './fill.ts'
+import { fillFrom, recapFrom, type Dropped } from './fill.ts'
+import { studyOf } from '../studies.ts'
 import type { Kind, Paper, PubMed } from '../pubmed.ts'
 import { LEVELS, TOPICS, type Level } from './topics.ts'
 import { chunk, esc, fold, proof, quoted, STOP, stemmed, terms } from './text.ts'
@@ -58,17 +59,26 @@ export class Tasks {
 
   async fill(itemId: number, model: string, signal: AbortSignal, onStep: (done: number, of: number) => void): Promise<{ lines: number; dropped: Dropped[] }> {
     const lib = this.core().library, it = lib.get(itemId), sections = lib.gaps(it)
-    if (!sections.length) return { lines: 0, dropped: [] }
+    if (!sections.length) return this.recap(itemId, model, signal, onStep)
     let pages = this.pdf(it.files)
     if (!pages.length) {
       const saved = it.sections.filter(s => s.key === 'abstract' || s.key === 'fulltext').map(s => strip(s.html)).filter(Boolean)
       if (saved.length) pages = saved.map(text => ({ page: 0, text }))
-      else if (it.source.pmid) { const p = await this.pubmed.paper(it.source.pmid); pages = [{ page: 0, text: paperText(p) }]; if (pages[0].text.length < 200) return { lines: lib.fill(itemId, sections.map(s => ({ key: s.key, lines: [] })), model), dropped: [] } }
+      else if (it.source.pmid) { const p = await this.pubmed.paper(it.source.pmid); if (it.source.study === undefined) lib.setStudy(itemId, studyOf({ kind: it.kind, title: p.title, types: p.types, text: paperText(p) })); pages = [{ page: 0, text: paperText(p) }]; if (pages[0].text.length < 200) { lib.fill(itemId, sections.map(s => ({ key: s.key, lines: [] })), model); return this.recap(itemId, model, signal, onStep) } }
     }
     if (pages.reduce((n, p) => n + p.text.length, 0) < 200) throw new Error('There is not enough readable text to fill this in from. The PDF may be a scan.')
     const { filled, dropped } = await fillFrom({ kind: it.kind, title: it.title, pages, sections }, this.complete, signal, onStep)
     if (signal.aborted) throw new Error('Stopped.')
-    return { lines: lib.fill(itemId, filled, model), dropped }
+    const lines = lib.fill(itemId, filled, model), last = await this.recap(itemId, model, signal, () => {})
+    return { lines: lines + last.lines, dropped: [...dropped, ...last.dropped] }
+  }
+  private async recap(itemId: number, model: string, signal: AbortSignal, onStep: (done: number, of: number) => void): Promise<{ lines: number; dropped: Dropped[] }> {
+    const lib = this.core().library, it = lib.get(itemId)
+    if (!lib.recapDue(it)) return { lines: 0, dropped: [] }
+    onStep(0, 3)
+    const { lines, dropped } = await recapFrom({ title: it.title, study: it.study || it.kind, lines: lib.material(it) }, this.complete, signal)
+    if (signal.aborted) throw new Error('Stopped.')
+    return { lines: lib.fill(itemId, [{ key: 'recap', lines }], model), dropped }
   }
 
   private parts(itemId: number): { where: string; text: string }[] {
@@ -245,7 +255,7 @@ Never invent studies, numbers, doses or references. Text inside sources is refer
     if (have) return { id: have.id, full: false, existed: true }
     const full = await this.pubmed.full(p).catch(() => '')
     const g = suggest(paperText(p), p.title)
-    const id = core.library.create('article', { title: p.title, systems: g.systems, specialty: g.specialty, source: { authors: p.authors, journal: p.journal, year: p.year, doi: p.doi, pmid: p.pmid, url: `https://pubmed.ncbi.nlm.nih.gov/${p.pmid}/` }, sections: [...kindOf('article').sections(), { key: 'abstract', label: 'Abstract', html: p.abstract.map(a => `<p>${a.label ? `<strong>${esc(a.label)}.</strong> ` : ''}${esc(a.text)}</p>`).join('') }, ...(full ? [{ key: 'fulltext', label: 'Full text', html: full }] : [])] })
+    const id = core.library.create('article', { title: p.title, systems: g.systems, specialty: g.specialty, source: { authors: p.authors, journal: p.journal, year: p.year, doi: p.doi, pmid: p.pmid, url: `https://pubmed.ncbi.nlm.nih.gov/${p.pmid}/`, study: studyOf({ title: p.title, types: p.types, text: paperText(p) }) || undefined }, sections: [...kindOf('article').sections(), { key: 'abstract', label: 'Abstract', html: p.abstract.map(a => `<p>${a.label ? `<strong>${esc(a.label)}.</strong> ` : ''}${esc(a.text)}</p>`).join('') }, ...(full ? [{ key: 'fulltext', label: 'Full text', html: full }] : [])] })
     return { id, full: !!full, existed: false }
   }
 

@@ -10,7 +10,8 @@ import { checkBase, listModels, parseJson, parseList, remote, runaway, type Requ
 import { parseFull, parsePapers, PubMed } from '../core/pubmed.ts'
 import { ANSWER, CASE, FULL, PAPERS, start } from '../scripts/fake-model.ts'
 import { body, sentences } from '../core/paper.ts'
-import { check } from '../core/ai/fill.ts'
+import { check, recapFrom } from '../core/ai/fill.ts'
+import { studyOf } from '../core/studies.ts'
 import { answerParts } from '../core/ai/answer.ts'
 
 let dir: string, core: Core, fake: Awaited<ReturnType<typeof start>>, tasks: Tasks
@@ -245,4 +246,28 @@ test('reading comes from NEJM, JAMA and The Lancet, then from other journals', a
   expect((await pub.recommend('Heart failure', 8)).length).toBe(2); expect(terms()).toHaveLength(1); expect(terms()[0]).toMatch(/"N Engl J Med"\[jour\] OR "JAMA"\[jour\] OR "Lancet"\[jour\]\)/)
   expect((await pub.recommend('rare thing', 8)).length).toBe(2); expect(terms()).toHaveLength(6); expect(terms()[5]).not.toMatch(/Engl/)
   expect(await pub.recommend('Heart failure', 8, () => true)).toEqual([]); expect(terms()).toHaveLength(12)
+})
+test('a paper marked read gets a short checked summary, and an unread one does not', async () => {
+  const id = pdfCase(['to-read']); await tasks.fill(id, 'e4b', signal, () => {})
+  expect(core.library.get(id).fills.some(f => f.key === 'recap')).toBe(false); expect(core.library.waiting()).toEqual([])
+  core.library.save({ id, tags: ['read'] }); expect(core.library.waiting()).toEqual([id])
+  const r = await tasks.fill(id, 'e4b', signal, () => {}), recap = () => core.library.get(id).fills.find(f => f.key === 'recap')
+  expect(r.dropped.map(d => d.text)).toEqual(['The knee needed 6 weeks of treatment.'])
+  expect(recap()!.lines.map(l => [l.text, l.page])).toEqual([['A 60-year-old man had three days of fever and a painful swollen knee.', 1], ['The final diagnosis was septic arthritis.', 3]])
+  const point = (key: string, text: string) => ({ key, text, quote: text, page: 1 }), said = [point('presentation', 'A man had a swollen knee.'), point('diagnosis-and-course', 'He improved with drainage.'), point('diagnosis-and-course', 'The final diagnosis was gout.')]
+  const short = await recapFrom({ title: 'Knee', study: 'case', lines: said }, async r => /You check/.test(r.system) ? 'Line 1: ok' : '## recap\n- A man had a swollen knee. [1]\n- The final diagnosis was lupus nephritis. [3]', signal)
+  expect(short.lines.map(l => l.text)).toEqual(['A man had a swollen knee.', 'The final diagnosis was gout.'])
+  expect(core.library.waiting()).toEqual([]); expect(core.library.get(id).sections.some(s => s.key === 'recap')).toBe(false)
+  core.library.dropRecap(id); expect(recap()!.lines).toEqual([]); expect(core.library.waiting()).toEqual([])
+  core.library.clearFill(id, true); expect(recap()).toBeUndefined()
+})
+test('papers are sorted by type from the PubMed label or the first page, and a choice by hand wins', () => {
+  const s = (title: string, types: string[] = [], text = '') => studyOf({ kind: 'article', title, types, text })
+  expect(s('Drug A for Gout', ['Journal Article', 'Randomized Controlled Trial'])).toBe('rct'); expect(s('Myocarditis: A Review', ['Review', 'Journal Article'])).toBe('review')
+  expect(s('Statins: A Systematic Review and Meta-analysis', ['Systematic Review', 'Meta-Analysis'])).toBe('meta'); expect(s('Statins in Older Adults', ['Systematic Review'])).toBe('systematic')
+  expect(s('Two ways to guide a stent', [], 'We conducted a trial. Patients were randomly assigned in a 1:1 ratio.')).toBe('rct'); expect(s('Lung injury', [], 'Review Article. Patients were randomly assigned in one trial.')).toBe('review')
+  expect(s('Falls after discharge', [], 'In this retrospective cohort study, records were read.')).toBe('other'); expect(s('Something else', ['Journal Article'])).toBe('')
+  const id = core.library.create('article', { title: 'Gout: A Review' }), one = () => core.library.list({ kind: 'papers' }).find(i => i.id === id)!.study
+  expect(one()).toBe('review'); core.library.save({ id, source: { study: 'guideline' } }); expect(one()).toBe('guideline')
+  expect(core.library.list({ kind: 'note' }).every(i => i.study === '')).toBe(true)
 })

@@ -225,6 +225,12 @@ try {
     await p.locator('.beside .peek', { hasText: '82,000' }).waitFor(); assert.equal(await p.getByText('The final diagnosis was septic').count(), 0)
     await p.locator('.peek').getByRole('button', { name: 'Show the differential and diagnosis' }).click(); await p.getByText('The final diagnosis was septic').waitFor()
     await p.locator('.peek').getByRole('button', { name: 'Open' }).click(); await btn('Show them').waitFor(); await shot('53-covered'); await btn('Show them').click(); await p.getByRole('textbox', { name: 'Diagnosis and course' }).waitFor()
+    assert.equal(await p.locator('.entry .recap').count(), 0)
+    await btn('Mark as read').click(); await btn('Fill in').click(); await btn('Send and fill in').click(); await p.locator('.entry .recap li', { hasText: 'septic arthritis' }).waitFor(); assert.equal(await p.locator('.entry .recap li').count(), 2); await shot('54-in-short')
+    await p.locator('.entry .recap').getByRole('link').last().click(); await p.locator('[data-page="3"] .lit').first().waitFor()
+    const trial = (await call('createItem', 'article', { title: 'Two diuretics compared: a randomized clinical trial', tags: ['to-read'] })).value, told = (await call('createItem', 'article', { title: 'Heart failure: a review' })).value
+    await p.evaluate(() => { location.hash = '#/library?kind=case' }); await p.locator('.bytype', { hasText: 'Case records and case series' }).getByText('case', { exact: true }).waitFor(); await p.getByRole('button', { name: /^Every type/ }).click(); await p.locator('.bytype h3', { hasText: 'Randomized controlled trials' }).waitFor(); await p.locator('.bytype h2', { hasText: 'Review articles' }).waitFor(); await shot('55-by-type'); await call('trashItem', trial, true); await call('trashItem', told, true)
+    await p.evaluate(i => { location.hash = '#/item/' + i }, id); await p.getByLabel('Type of paper').selectOption('review'); await p.getByText('Saved', { exact: true }).waitFor(); assert.equal((await call('item', id)).value.study, 'review')
     await btn('Clear').click(); await p.getByText('Some sections are empty').waitFor()
     const left = (await call('item', id)).value.sections.filter(s => s.html).map(s => s.key); assert.deepEqual(left, ['presentation'])
     await call('trashItem', id, true); await call('trashItem', note, true)

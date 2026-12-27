@@ -1,3 +1,5 @@
+import type { Study } from './studies.ts'
+
 export type ItemKind = 'note' | 'schema' | 'script' | 'article' | 'case' | 'review'
 export type NoteType = 'basic' | 'reversed' | 'cloze' | 'occlusion'
 export type CardState = 0 | 1 | 2 | 3
@@ -5,14 +7,14 @@ export type Rating = 1 | 2 | 3 | 4
 
 export interface Section { key: string; label: string; html: string }
 export interface TreeNode { id: string; text: string; children: TreeNode[] }
-export interface Source { authors?: string; journal?: string; year?: string; doi?: string; pmid?: string; url?: string; notion?: string }
+export interface Source { study?: Study | ''; authors?: string; journal?: string; year?: string; doi?: string; pmid?: string; url?: string; notion?: string }
 
 export interface Item {
   id: number; kind: ItemKind; title: string; specialty: string; systems: string[]; topic: string; tags: string[]
   sections: Section[]; tree: TreeNode[]; source: Source; created: number; modified: number; pinned: boolean; trashed: boolean
 }
-export interface ItemSummary extends Omit<Item, 'sections' | 'tree' | 'source'> { source: Source; cards: number; files: number; excerpt: string }
-export interface FillLine { text: string; quote: string; page: number }
+export interface ItemSummary extends Omit<Item, 'sections' | 'tree' | 'source'> { source: Source; cards: number; files: number; excerpt: string; study: Study | '' }
+export interface FillLine { text: string; quote: string; page: number; own?: boolean }
 export interface Fill { key: string; lines: FillLine[]; model: string; made: number; state: 'filled' | 'edited' | 'none' }
 export type ItemPatch = Pick<Item, 'id'> & Partial<Item> & { parts?: Record<string, string> }
 export interface FileRow { id: number; item_id: number; name: string; stored: string; pages: number; has_text: number }
