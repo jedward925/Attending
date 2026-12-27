@@ -261,12 +261,19 @@ test('a paper marked read gets a short checked summary, and an unread one does n
   core.library.dropRecap(id); expect(recap()!.lines).toEqual([]); expect(core.library.waiting()).toEqual([])
   core.library.clearFill(id, true); expect(recap()).toBeUndefined()
 })
+test('a saved article without a type gets the one PubMed gives it', async () => {
+  const id = core.library.create('article', { title: 'Saved long ago', source: { pmid: '111' } }), mine = core.library.create('article', { title: 'Chosen by hand', source: { pmid: '222', study: 'other' } })
+  const was = core.library.get(id).modified
+  expect(await tasks.sortPapers()).toBe(1); expect(core.library.get(id).source.study).toBeTruthy(); expect(core.library.get(id).modified).toBe(was)
+  expect(core.library.get(mine).source.study).toBe('other'); expect(await tasks.sortPapers()).toBe(0)
+})
 test('papers are sorted by type from the PubMed label or the first page, and a choice by hand wins', () => {
   const s = (title: string, types: string[] = [], text = '') => studyOf({ kind: 'article', title, types, text })
   expect(s('Drug A for Gout', ['Journal Article', 'Randomized Controlled Trial'])).toBe('rct'); expect(s('Myocarditis: A Review', ['Review', 'Journal Article'])).toBe('review')
   expect(s('Statins: A Systematic Review and Meta-analysis', ['Systematic Review', 'Meta-Analysis'])).toBe('meta'); expect(s('Statins in Older Adults', ['Systematic Review'])).toBe('systematic')
   expect(s('Two ways to guide a stent', [], 'We conducted a trial. Patients were randomly assigned in a 1:1 ratio.')).toBe('rct'); expect(s('Lung injury', [], 'Review Article. Patients were randomly assigned in one trial.')).toBe('review')
   expect(s('Falls after discharge', [], 'In this retrospective cohort study, records were read.')).toBe('other'); expect(s('Something else', ['Journal Article'])).toBe('')
+  expect(s('Lung injury', ['Journal Article', 'Review'], 'Evidence came from a case series.')).toBe('review'); expect(s('Lung injury', [], 'Evidence came from a case series.')).toBe('')
   const id = core.library.create('article', { title: 'Gout: A Review' }), one = () => core.library.list({ kind: 'papers' }).find(i => i.id === id)!.study
   expect(one()).toBe('review'); core.library.save({ id, source: { study: 'guideline' } }); expect(one()).toBe('guideline')
   expect(core.library.list({ kind: 'note' }).every(i => i.study === '')).toBe(true)

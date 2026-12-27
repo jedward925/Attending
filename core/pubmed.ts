@@ -91,5 +91,10 @@ export class PubMed {
     if (!p) throw new Error('PubMed has no article with that ID.')
     return p
   }
+  async several(pmids: string[]): Promise<Paper[]> {
+    const ids = pmids.filter(p => /^\d+$/.test(p)), out: Paper[] = []
+    for (let i = 0; i < ids.length; i += 100) out.push(...parsePapers(await this.get('efetch', { db: 'pubmed', retmode: 'xml', id: ids.slice(i, i + 100).join(',') })))
+    return out
+  }
   async full(p: Paper): Promise<string> { return /^PMC\d+$/.test(p.pmcid) ? parseFull(await this.get('efetch', { db: 'pmc', retmode: 'xml', id: p.pmcid.slice(3) })) : '' }
 }

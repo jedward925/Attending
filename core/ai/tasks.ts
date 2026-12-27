@@ -72,6 +72,14 @@ export class Tasks {
     const lines = lib.fill(itemId, filled, model), last = await this.recap(itemId, model, signal, () => {})
     return { lines: lines + last.lines, dropped: [...dropped, ...last.dropped] }
   }
+  async sortPapers(): Promise<number> {
+    const lib = this.core().library, todo = lib.untyped()
+    if (!todo.length) return 0
+    const found = new Map((await this.pubmed.several([...new Set(todo.map(t => t.pmid))])).map(p => [p.pmid, p]))
+    let n = 0
+    for (const t of todo) { const p = found.get(t.pmid), study = p && studyOf({ kind: t.kind, title: p.title, types: p.types, text: paperText(p) }); if (study) { lib.setStudy(t.id, study); n++ } }
+    return n
+  }
   private async recap(itemId: number, model: string, signal: AbortSignal, onStep: (done: number, of: number) => void): Promise<{ lines: number; dropped: Dropped[] }> {
     const lib = this.core().library, it = lib.get(itemId)
     if (!lib.recapDue(it)) return { lines: 0, dropped: [] }

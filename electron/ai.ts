@@ -106,6 +106,7 @@ export function createAi(core: () => Core, dir: string, memoryOnly: boolean, vis
       }
       return { filled, failed }
     }),
+    sortPapers: () => tasks.sortPapers(),
     topics: () => tasks.topics(),
     reading: () => tasks.reading(),
     findReading: (id: string) => job(id, s => tasks.findReading(s, (done, of) => send({ kind: 'progress', job: id, done, of }))),

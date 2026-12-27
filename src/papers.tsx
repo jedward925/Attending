@@ -1,8 +1,14 @@
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { GROUPS, STUDIES, type Study } from '../core/studies.ts'
 import type { FillLine, ItemSummary } from '../core/types.ts'
+import { ai, refresh } from './api.ts'
+
+let asked = 0
+const label = async () => { if (Date.now() - asked < 600000) return; asked = Date.now(); try { if (await ai.sortPapers()) refresh() } catch { asked = 0 } }
 
 export function ByType({ items, row }: { items: ItemSummary[]; row: (i: ItemSummary) => ReactNode }) {
+  const untyped = items.some(i => i.source.pmid && i.source.study === undefined)
+  useEffect(() => { if (untyped) label() }, [untyped])
   return <>{GROUPS.map(g => {
     const all = items.filter(i => g.types.includes(i.study))
     if (!all.length) return null

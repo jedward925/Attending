@@ -41,6 +41,7 @@ export class Library {
     return it.source.study ?? studyOf({ kind: it.kind, title: it.title, text: (head ?? this.db.get('select substr(text,1,9000) t from files where item_id=? limit 1', it.id)?.t) || strip(it.sections.find(s => s.key === 'abstract')?.html ?? '') })
   }
   setStudy(id: number, study: Study | '') { if (study) this.db.run(`update items set source=json_set(source, '$.study', ?) where id=?`, study, id) }
+  untyped(): { id: number; kind: ItemKind; pmid: string }[] { return this.db.all(`select id, kind, json_extract(source, '$.pmid') pmid from items where trashed=0 and kind in ('case', 'article') and json_extract(source, '$.pmid')<>'' and json_extract(source, '$.study') is null`) }
   material(it: Item): (FillLine & { key: string })[] {
     const paper = this.fills(it).filter(f => f.state !== 'none').flatMap(f => { const now = strip(it.sections.find(s => s.key === f.key)!.html); return f.lines.filter(l => now.includes(l.text)).map(l => ({ ...l, key: f.key })) })
     if (paper.length >= 3) return paper

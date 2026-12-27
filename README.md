@@ -45,7 +45,7 @@ Then move `release/mac-arm64/Attending.app` to your Applications folder.
 
 ## Your data
 
-The library is in `~/Library/Application Support/Attending/Library`. A backup is saved every day, the last 30 are kept, and you can copy each one to a second folder. The app sends nothing anywhere unless you download a model, search PubMed, look for reading, fill in an article saved without its PDF, use OpenEvidence, or connect an outside service.
+The library is in `~/Library/Application Support/Attending/Library`. A backup is saved every day, the last 30 are kept, and you can copy each one to a second folder. The app sends nothing anywhere unless you download a model, search PubMed, look for reading, sort saved articles by type, fill in an article saved without its PDF, use OpenEvidence, or connect an outside service.
 
 Do not enter anything that identifies a patient.
 
