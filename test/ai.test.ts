@@ -10,7 +10,7 @@ import { checkBase, listModels, parseJson, parseList, remote, runaway, type Requ
 import { parseFull, parsePapers, PubMed } from '../core/pubmed.ts'
 import { ANSWER, CASE, FULL, PAPERS, start } from '../scripts/fake-model.ts'
 import { body, sentences } from '../core/paper.ts'
-import { check, recapFrom } from '../core/ai/fill.ts'
+import { check, printed, recapFrom, withPrinted } from '../core/ai/fill.ts'
 import { general, offTopic, passed, worth } from '../core/ai/teach.ts'
 import { studyOf } from '../core/studies.ts'
 import { answerParts } from '../core/ai/answer.ts'
@@ -36,6 +36,15 @@ test('a real quote that does not back the card is swapped for one that does', ()
 test('a general sentence is chosen as proof over one about the patient', () => {
   const s = 'The patient was given fomepizole for methanol poisoning on admission. Fomepizole is recommended for methanol poisoning.'
   expect(proof('Fomepizole', 'What is recommended for methanol poisoning? Fomepizole', 'The patient was given fomepizole for methanol poisoning on admission.', s, general)).toBe('Fomepizole is recommended for methanol poisoning.')
+})
+test('the printed final diagnosis is always kept whole', async () => {
+  const all = [{ n: 1, page: 2, text: 'A biopsy showed sample virus.' }, { n: 2, page: 9, text: 'Fina l Di agnosis Sample virus infection and E. coli infection.' }], d = printed(all)!
+  expect(d).toEqual({ text: 'Final diagnosis: Sample virus infection and E. coli infection.', quote: all[1].text, page: 9 }); expect(printed([all[0]])).toBeNull()
+  const half = { text: 'The diagnosis was sample virus infection.', quote: 'q', page: 2 }, whole = { ...half, text: 'The final diagnosis was sample virus infection with coli infection.' }
+  expect(withPrinted([half], d)).toEqual([d, half]); expect(withPrinted([whole], d)).toEqual([whole])
+  const lines = [{ ...half, key: 'presentation', text: 'A man had fever for three days.', quote: 'A man had fever for three days.' }, { ...d, key: 'diagnosis-and-course' }, { ...half, key: 'diagnosis-and-course', quote: 'The diagnosis was sample virus infection.' }]
+  const r = await recapFrom({ title: 'Case', study: 'case', lines }, async q => /short reminder/.test(q.system) ? '## recap\n- A man had fever for three days. [1]\n- The diagnosis was sample virus infection. [3]\n- The final diagnosis was made after the differential was refined. [3]' : 'Line 1: ok\nLine 2: ok', signal)
+  expect(r.lines.map(l => l.text)).toEqual(['A man had fever for three days.', d.text])
 })
 test('long text is split without losing any of it', () => {
   const t = Array.from({ length: 60 }, (_, i) => `Sentence number ${i} is here.`).join(' ')

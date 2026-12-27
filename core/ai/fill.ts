@@ -43,6 +43,15 @@ function repeats(a: string, b: string, least = 0.7): boolean {
   return share >= least && [...numbers(a)].every(n => m.has(n))
 }
 
+const PRINTED = new RegExp(`${'Final'.split('').join(' ?')} +${'Diagnosis'.split('').join(' ?')}[.:]? +([A-Z](?:[^.]|(?<=\\b[A-Z])\\.(?= [a-z])){4,170})\\.?(?= |$)`)
+export function printed(all: Sentence[]): Line | null {
+  for (const s of all.toReversed()) { const m = s.text.match(PRINTED); if (m) return { text: `Final diagnosis: ${m[1].trim()}.`, quote: s.text, page: s.page } }
+  return null
+}
+const names = (line: string, d: Line) => { const have = new Set(stemmed(line)); return stemmed(d.text.slice(17)).every(w => have.has(w)) }
+export const withPrinted = (lines: Line[], d: Line | null) => !d || lines.some(l => /diagnos/i.test(l.text) && names(l.text, d)) ? lines : [d, ...lines]
+const EMPTY = /\bdifferential\b[^.]*\brefined\b|\bdiagnosis (?:was|is) (?:made|reached|refined)\b(?! (?:by|with|on|of|from))/i
+
 const at = (all: Sentence[], names: string[], from: number, to = all.length) => { const re = new RegExp(names.map(n => n.replace(/ /g, '').split('').join('\\s*')).join('|')); for (let i = from; i < to; i++) if (re.test(all[i].text)) return i; return -1 }
 const size = (l: Sentence[]) => l.reduce((n, s) => n + s.text.length + 6, 0)
 function trim(l: Sentence[], room: number, want?: RegExp): Sentence[] {
@@ -138,7 +147,7 @@ export async function fillFrom(o: { kind: ItemKind; title: string; pages: PageTe
         continue
       }
       let cited = [...new Set(l.from)].filter(n => shown.has(n)).slice(0, 4).sort((a, b) => a - b).map(n => byN.get(n)!)
-      if (!text) continue
+      if (!text || EMPTY.test(text)) continue
       if (!cited.length) { dropped.push({ key, text, why: 'no source' }); continue }
       let why = check(text, cited)
       if (why) { const wide = [...new Set(cited.flatMap(s => [s.n - 1, s.n, s.n + 1]))].filter(n => shown.has(n)).map(n => byN.get(n)!); if (!check(text, wide)) { for (const s of wide) if (check(text, cited) && !cited.includes(s)) cited = [...cited, s].sort((a, b) => a.n - b.n); why = check(text, cited) } }
@@ -151,7 +160,8 @@ export async function fillFrom(o: { kind: ItemKind; title: string; pages: PageTe
   const bad = await secondLook(got, ask, signal)
   got.forEach((g, i) => { if (bad.has(i)) dropped.push({ key: g.key, text: g.text, why: 'second look: ' + bad.get(i) }) })
   onStep(of, of)
-  return { filled: want.map(s => ({ key: s.key, lines: got.filter((g, i) => g.key === s.key && !bad.has(i)).map(({ text, quote, page }) => ({ text, quote, page })) })), dropped }
+  const filled = want.map(s => ({ key: s.key, lines: got.filter((g, i) => g.key === s.key && !bad.has(i)).map(({ text, quote, page }): Line => ({ text, quote, page })) }))
+  return { filled: filled.map(f => f.key === 'diagnosis-and-course' ? { ...f, lines: withPrinted(f.lines, printed(all)) } : f), dropped }
 }
 
 const REMIND: Record<string, string> = {
@@ -166,6 +176,7 @@ export async function recapFrom(o: { title: string; study: string; lines: (Line 
     prompt: `Title: ${o.title}\n\n${o.lines.map((l, i) => `[${i + 1}] ${l.text}`).join('\n')}\n\nWrite the reminder.`, maxTokens: 500, signal,
   })).get('recap') ?? []
   for (const l of reply.slice(0, 3)) {
+    if (EMPTY.test(l.text)) continue
     const cited = [...new Set(l.from)].slice(0, 4).flatMap(n => o.lines[n - 1] ? [o.lines[n - 1]] : [])
     const why = cited.length ? check(l.text, cited.map((c, i) => ({ n: i, page: c.page, text: `${c.text} ${c.quote}` }))) : 'no source'
     if (why) { dropped.push({ key: 'recap', text: l.text, why }); continue }
@@ -178,7 +189,9 @@ export async function recapFrom(o: { title: string; study: string; lines: (Line 
   const good = got.filter((_, i) => !bad.has(i)), lines: Line[] = good.map(({ basis: _, keys: __, ...l }) => l), plain = ({ text, quote, page }: Line): Line => ({ text, quote, page })
   if (o.study === 'case') {
     const last = o.lines.filter(l => l.key === 'diagnosis-and-course'), named = last.find(l => /\bdiagnos/i.test(l.text)) ?? last[0]
-    if (named && !good.some(g => g.keys.includes('diagnosis-and-course'))) lines.splice(Math.min(1, lines.length), 0, plain(named))
+    const exact = last.find(l => l.text.startsWith('Final diagnosis: '))
+    if (exact) { if (!lines.some(l => names(l.text, exact))) { const i = good.findIndex(g => g.keys.includes('diagnosis-and-course') && /diagnos|\bhad\b/i.test(g.text)); lines.splice(i < 0 ? Math.min(1, lines.length) : i, i < 0 ? 0 : 1, plain(exact)) } }
+    else if (named && !good.some(g => g.keys.includes('diagnosis-and-course'))) lines.splice(Math.min(1, lines.length), 0, plain(named))
   } else for (const l of o.lines.filter(l => l.key === 'bottom-line')) if (lines.length < 3 && !lines.some(x => repeats(l.text, x.text, 0.5))) lines.push(plain(l))
   return { lines: lines.slice(0, 3), dropped }
 }
