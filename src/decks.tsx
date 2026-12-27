@@ -14,8 +14,8 @@ export function DecksPage({ onNewCard }: { onNewCard: () => void }) {
   const all = decks?.filter(d => !d.name.includes('::')).reduce((a, d) => a + d.counts.fresh + d.counts.learning + d.counts.review, 0) ?? 0
   return (
     <div className="page-body">
-      <div className="row spread head"><h1>Cards</h1><div className="row"><button onClick={() => setImp(true)}><Download size={15} />Import from Anki</button><button onClick={() => setEdit('new')}>New deck</button><button className="primary" onClick={onNewCard}><Plus size={16} />New card</button></div></div>
-      {!!o?.drafts && <p className="notice row spread"><span>{plural(o.drafts, 'drafted card')} waiting for your approval</span><button onClick={() => go('drafts')}>Review drafts</button></p>}
+      <div className="row apart head"><h1>Cards</h1><div className="row"><button onClick={() => setImp(true)}><Download size={15} />Import from Anki</button><button onClick={() => setEdit('new')}>New deck</button><button className="primary" onClick={onNewCard}><Plus size={16} />New card</button></div></div>
+      {!!o?.drafts && <p className="notice row apart"><span>{plural(o.drafts, 'drafted card')} waiting for your approval</span><button onClick={() => go('drafts')}>Review drafts</button></p>}
       {all > 0 && <button className="studyall" onClick={() => go('study')}><Play size={18} />Study all {all} due</button>}
       <table className="decks"><thead><tr><th>Deck</th><th>New</th><th>Learning</th><th>To review</th><th>Total</th><th /></tr></thead>
         <tbody>{decks?.map(d => { const depth = d.name.split('::').length - 1; return (

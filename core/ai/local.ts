@@ -147,7 +147,7 @@ export class LocalModel {
       }
     } catch (e) {
       if (r.signal.aborted) throw new Error('Stopped.')
-      throw e instanceof TypeError ? new Error('The free model stopped unexpectedly. This Mac may be low on memory. Close other apps, or switch to the light model in Settings.') : e
+      throw e instanceof TypeError && /fetch|terminated|network/i.test(e.message) ? new Error('The free model stopped unexpectedly. This Mac may be low on memory. Close other apps, or switch to the light model in Settings.') : e
     }
     if (end === 'length' && r.schema && !r.partial) return null
     return text

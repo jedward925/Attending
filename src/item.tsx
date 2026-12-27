@@ -56,7 +56,7 @@ export function ItemPage({ id, onCard, settings, change }: { id: number; onCard:
   return (
     <div className={'item' + (file ? ' with-pdf' : '')}>
       <div className="entry" onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault() }} onDrop={e => { const f = [...e.dataTransfer.files].find(x => x.type === 'application/pdf'); if (f) { e.preventDefault(); attach(f) } }}>
-        <div className="row spread toprow">
+        <div className="row apart toprow">
           <button className="plain" onClick={() => history.length > 1 ? history.back() : go('library')}><ArrowLeft size={16} />Back</button>
           <div className="row"><span className={'quiet small ' + state} aria-live="polite">{state === 'saved' ? 'Saved' : state === 'saving' ? 'Saving…' : 'Not saved. Will retry when you type.'}</span>
             <button onMouseDown={e => e.preventDefault()} onClick={make} title="Select text first to start from it"><Plus size={15} />Make card</button>

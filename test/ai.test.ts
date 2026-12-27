@@ -92,6 +92,10 @@ test('a model stuck in a loop is noticed', () => {
   expect(runaway('{"stem":"' + Array.from({ length: 90 }, (_, i) => `finding ${i * 7919}`).join(' '), 5000)).toBe(false)
   expect(runaway('{"stem":"' + Array.from({ length: 90 }, (_, i) => `finding ${i * 7919}`).join(' '), 900)).toBe(true)
 })
+test('a question with two defensible answers is rejected', async () => {
+  const two = new Tasks(() => core, async r => { const t = await remote('custom', 'good-key', fake.url, 'fake-large', r); return /checking an exam/.test(r.system) ? JSON.stringify({ ...JSON.parse(t), defensible: ['A', 'B'] }) : t }, new PubMed(fake.url))
+  await expect(two.question({ level: 2, avoid: [] }, signal, () => {})).rejects.toThrow(/none was shown/)
+})
 test('outside services: bad keys, unsafe addresses and stops are explained', async () => {
   expect(await listModels('custom', 'good-key', fake.url)).toEqual(['fake-large', 'fake-small'])
   await expect(listModels('custom', 'bad', fake.url)).rejects.toThrow(/refused your API key/)

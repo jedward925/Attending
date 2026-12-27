@@ -284,6 +284,7 @@ Difficulty: ${LEVELS[o.level - 1].guide}`,
 - correct: the single best option. correct_why: why it is right for this patient.
 - wrong: exactly four options of the same type and similar length as the correct one, each plausible and each clearly worse for a stated reason (why).
 - Give every fact the answer depends on in the stem. If a dose depends on a home dose or a weight, state it, and make every option a specific value.
+- When the accepted answer is a range, only one option may fall inside it.
 - Options must exclude each other. No option may be contained in, overlap with, or restate another.
 - Never refer to options by letter. Every fact must be standard, widely accepted medicine. If you are unsure of a number or dose, leave it out.
 - explanation: two to four sentences of reasoning. teaching_point: one sentence to remember.
@@ -297,12 +298,12 @@ Difficulty: ${lv.guide}`,
         for (let i = options.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [options[i], options[j]] = [options[j], options[i]] }
         const correct = options.findIndex(x => x.ok), letters = 'ABCDE'.slice(0, options.length).split('')
         onStage('Checking the answer')
-        const v = parseJson<{ answer: string; flawed?: boolean }>(await this.complete({
-          system: 'You are an experienced internal medicine attending checking an exam question. In reasoning, write at most four short sentences: the diagnosis, what the question asks, and why one option beats the closest other. Then choose the single best answer. Set "flawed" to true only if two options overlap or are both defensible, no option is right, or the stem leaves out a fact needed to choose.',
+        const v = parseJson<{ answer: string; defensible?: string[] }>(await this.complete({
+          system: 'You are an experienced internal medicine attending checking an exam question before it is used. In reasoning, write at most five short sentences: the diagnosis, what the question asks, and how each close option holds up. In defensible, list the letter of every option a careful attending could defend for this patient, including any value inside an accepted range. In answer, give the single best option, or "none" if no option is right or the stem leaves out a fact needed to choose.',
           prompt: `${q.stem}\n\n${q.question}\n\n${options.map((x, i) => `${letters[i]}. ${x.text}`).join('\n')}`,
-          schema: { type: 'object', additionalProperties: false, required: ['reasoning', 'flawed', 'answer'], properties: { reasoning: str, flawed: { type: 'boolean' }, answer: { type: 'string', enum: [...letters, 'none'] } } }, maxTokens: 1100, signal,
+          schema: { type: 'object', additionalProperties: false, required: ['reasoning', 'defensible', 'answer'], properties: { reasoning: str, defensible: { type: 'array', maxItems: 5, items: { type: 'string', enum: letters } }, answer: { type: 'string', enum: [...letters, 'none'] } } }, maxTokens: 1100, signal,
         }))
-        if (v.flawed || v.answer !== letters[correct]) throw new Error('A second look at the question disagreed with its answer.')
+        if (v.answer !== letters[correct] || (v.defensible ?? []).some(l => l !== letters[correct])) throw new Error('A second look at the question disagreed with its answer.')
         const tag = suggest([q.stem, q.explanation].join(' '), topic)
         return { topic, stem: q.stem.trim(), ask: q.question.trim(), options: options.map(({ text, why }) => ({ text, why })), correct, explanation: q.explanation ?? '', point: q.teaching_point ?? '', card: clozeNumbers(q.card ?? '').length ? q.card : '', systems: o.system ? [o.system] : tag.systems, specialty: o.specialty ?? tag.specialty, level: o.level, sources, checked: true, itemId }
       } catch (e) {

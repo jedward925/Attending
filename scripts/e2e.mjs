@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import electron from 'electron'
 import { requests, start } from './fake-model.ts'
 
-const part = process.argv[2] ?? 'all'
+const part = process.argv[2] ?? 'core'
 const dir = mkdtempSync(join(tmpdir(), 'attending-e2e-'))
 const shots = 'shots'
 mkdirSync(shots, { recursive: true })
@@ -35,7 +35,7 @@ try {
   const btn = (name, exact = true) => p.getByRole('button', { name, exact })
   const call = (m, ...a) => p.evaluate(([m, a]) => window.bridge.call(m, a), [m, a])
 
-  if (part !== 'ai') {
+  if (part === 'core') {
   await step('opens empty', async () => { await p.getByRole('heading', { name: 'You are caught up' }).waitFor(); await shot('01-empty') })
   await step('write an illness script', async () => {
     await p.locator('.hero').getByRole('button', { name: 'New entry' }).click()
@@ -138,7 +138,7 @@ try {
     await btn('Restore').first().click(); await p.getByRole('dialog').getByRole('button', { name: 'Restore' }).click(); await p.getByText('Backup restored').waitFor()
   })
   }
-  if (part !== 'core') {
+  if (part === 'ai') {
   await call('createItem', 'note', { title: 'Sample trial of diuretics in heart failure', systems: ['cardiovascular'], sections: [{ key: 'notes', label: 'Notes', html: '<p>Loop diuretics relieve congestion in acute heart failure. Check potassium and creatinine every day.</p>' }] })
   await step('free model is the default and offered both ways', async () => {
     await btn('Ask').click(); await p.getByRole('heading', { name: 'Choose a free model to start' }).waitFor()

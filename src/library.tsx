@@ -58,13 +58,13 @@ export function LibraryPage({ q, group, setGroup, onNew }: { q: URLSearchParams;
         </nav>
       </aside>
       <div className="page-body">
-        <div className="row spread head"><h1>{title}</h1>
+        <div className="row apart head"><h1>{title}</h1>
           <div className="row">{trashed ? <button className="danger" disabled={!items?.length} onClick={() => setAsk(true)}>Empty trash</button> : <>
             {due > 0 && <button onClick={() => go(`study?${group}=${cur}`)}>Study {due} due</button>}
             <button onClick={() => setPapers(true)}><Search size={15} />Find articles</button>
             <label className="button"><Upload size={15} />Add PDFs<input type="file" accept="application/pdf" multiple hidden onChange={e => { importPdfs([...(e.target.files ?? [])], preset); e.target.value = '' }} /></label>
             <button className="primary" onClick={() => onNew(preset)}><Plus size={16} />New entry</button></>}</div></div>
-        {!trashed && <div className="row spread"><div className="tabs" role="group" aria-label="Kind"><button aria-pressed={!kind} onClick={() => to({ kind: undefined })}>All</button>{KINDS.map(k => <button key={k.id} aria-pressed={kind === k.id} onClick={() => to({ kind: k.id })}>{k.plural}</button>)}</div>
+        {!trashed && <div className="row apart"><div className="tabs" role="group" aria-label="Kind"><button aria-pressed={!kind} onClick={() => to({ kind: undefined })}>All</button>{KINDS.map(k => <button key={k.id} aria-pressed={kind === k.id} onClick={() => to({ kind: k.id })}>{k.plural}</button>)}</div>
           <label className="inline">Sort <select value={sort} onChange={e => setSort(e.target.value as 'modified')}><option value="modified">Last edited</option><option value="title">Title</option></select></label></div>}
         {kind === 'script' && !!items?.length && <p className="quiet">Tick two or three scripts to compare them side by side. {compare.length > 1 && <button onClick={() => go('compare?ids=' + compare.join(','))}>Compare {compare.length}</button>}</p>}
         <div className="list">{items?.map(i => (

@@ -31,7 +31,7 @@ export function LearnPage({ settings, change, onCard }: { settings: Settings; ch
   const save = async () => { if (l.saved) return l.saved; const id = await attempt(keep(l.title, l.text, l.sources ?? [], ['lesson', 'ai-answer'])); if (id) now.set({ saved: id }); return id }
   const lessons = past?.filter(i => i.tags.includes('lesson')).slice(0, 8) ?? []
   if (l.job) return (
-    <div className="page-body ask"><div className="row spread"><button className="plain" onClick={() => { if (!l.sources) ai.cancel(l.job); now.set(NONE) }}>All topics</button>{!l.sources && <button onClick={() => ai.cancel(l.job)}><Square size={13} />Stop</button>}</div>
+    <div className="page-body ask"><div className="row apart"><button className="plain" onClick={() => { if (!l.sources) ai.cancel(l.job); now.set(NONE) }}>All topics</button>{!l.sources && <button onClick={() => ai.cancel(l.job)}><Square size={13} />Stop</button>}</div>
       <h1>{l.title}</h1>
       {l.offline && <p className="notice">{l.offline} This lesson uses your library and the model's general knowledge.</p>}
       {l.sources && !l.sources.length && !l.error && <p className="notice">No sources were found, so this lesson comes from the model's general knowledge. Check it before you rely on it.</p>}
@@ -44,7 +44,7 @@ export function LearnPage({ settings, change, onCard }: { settings: Settings; ch
   return (
     <div className="page-body ask"><h1>Learn</h1>
       <div className="askbox"><textarea autoFocus rows={2} aria-label="What do you want to learn?" placeholder="What do you want to learn?" value={t} onChange={e => setT(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); start(t) } }} />
-        <div className="row spread wrap"><label className="inline"><input type="checkbox" checked={pubmed} onChange={e => setPubmed(e.target.checked)} />Search PubMed for current evidence</label><button className="primary" disabled={!t.trim() || !s.ready} onClick={() => start(t)}>Teach me</button></div></div>
+        <div className="row apart wrap"><label className="inline"><input type="checkbox" checked={pubmed} onChange={e => setPubmed(e.target.checked)} />Search PubMed for current evidence</label><button className="primary" disabled={!t.trim() || !s.ready} onClick={() => start(t)}>Teach me</button></div></div>
       <Gate settings={settings} change={change} />
       <Levels value={settings.level} onChange={level => change({ level })} />
       {ideas.weak.length > 0 && <><h2>Review what is slipping</h2><div className="chips">{ideas.weak.map(w => <button className="chip" key={w.id} disabled={!s.ready} onClick={() => start(`${w.name}: ${w.weak.map(c => c.text.slice(0, 110)).join('; ')}`, `Review: ${w.name.toLowerCase()}`, false)}>{w.name}</button>)}</div></>}

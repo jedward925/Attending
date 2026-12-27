@@ -45,7 +45,7 @@ export function PracticePage({ q, settings, change, onCard, editing }: { q: URLS
 }
 
 function Setup({ q, settings, change, onCard }: { q: URLSearchParams; settings: Settings; change: (s: Partial<Settings>) => void; onCard: (d: NoteDraft) => void }) {
-  const ready = useAi()?.ready
+  const model = useAi(), ready = model?.ready
   const item = Number(q.get('item')) || undefined
   const [system, setSystem] = useState(q.get('system') ?? ''), [specialty, setSpecialty] = useState(q.get('specialty') ?? '')
   const [past] = useData(() => api.practiceLog(), [])
@@ -57,6 +57,7 @@ function Setup({ q, settings, change, onCard }: { q: URLSearchParams; settings: 
     <div className="page-body"><h1>Practice</h1>
       <p className="quiet">{entry ? <>Questions from <b>{entry.title || 'this entry'}</b>. <button className="plain" onClick={() => go('practice')}>Use everything instead</button></> : 'New patients in the style of Level 3, drawn from what you have saved, what you are forgetting, and common intern-year admissions.'}</p>
       <h2>Difficulty</h2><Levels value={settings.level} onChange={level => change({ level })} />
+      {settings.level > 2 && ready && model?.provider === 'local' && settings.localModel === 'e4b' && <p className="quiet small">The heavy model writes better questions at this level. {model.installed.includes('26b') ? <button className="plain" onClick={() => change({ localModel: '26b' })}>Switch to it</button> : <button className="plain" onClick={() => go('settings')}>Get it in Settings</button>}</p>}
       {!entry && <><h2>Topic</h2><div className="row wrap"><select aria-label="Organ system" value={system} onChange={e => setSystem(e.target.value)}><option value="">All organ systems</option>{SYSTEMS.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select><select aria-label="Specialty" value={specialty} onChange={e => setSpecialty(e.target.value)}><option value="">All specialties</option>{SPECIALTIES.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></div></>}
       <Gate settings={settings} change={change} />
       {ready && <button className="studyall" onClick={() => begin(item ? { itemId: item } : { system: system || undefined, specialty: specialty || undefined }, settings.level)}>Start practice</button>}

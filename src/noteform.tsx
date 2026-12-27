@@ -54,7 +54,7 @@ export function NoteForm({ draft, onClose }: { draft: NoteDraft; onClose: () => 
       ? <><span className="grow">Discard this card?</span><button onClick={() => setLeaving(false)}>Keep editing</button><button className="danger" onClick={onClose}>Discard</button></>
       : <><span className="grow quiet">{ords.length > 1 ? `Makes ${ords.length} cards` : ''}</span><button onClick={() => setPreview(p => !p)} disabled={!ords.length}>{preview ? 'Back to editing' : 'Preview'}</button>{!draft.id && <button disabled={busy} onClick={() => save(true)}>Add and make another</button>}<button className="primary" disabled={busy} onClick={() => save(false)}>{draft.id ? 'Save' : 'Add card'}</button></>}>
       {ready && <div onKeyDown={e => { if (e.metaKey && e.key === 'Enter') { e.preventDefault(); save(!draft.id) } }}>
-        <div className="row spread">
+        <div className="row apart">
           <Seg label="Card type" value={type} onChange={swap} options={TYPES} />
           <label className="inline">Deck <select value={deck} onChange={e => setDeck(+e.target.value)}>{decks?.map(d => <option key={d.id} value={d.id}>{d.name.replaceAll('::', ' › ')}</option>)}</select></label>
         </div>
@@ -91,7 +91,7 @@ function OcclusionEditor({ image, shapes, mode, onImage, onShapes, onMode }: { i
   )
   return (
     <div className="field">
-      <div className="row spread"><span className="quiet">Drag over each label to cover it. Every box becomes a card.</span>
+      <div className="row apart"><span className="quiet">Drag over each label to cover it. Every box becomes a card.</span>
         <div className="row"><Seg label="What to cover" value={mode as 'all' | 'one'} onChange={onMode} options={[['all', 'Cover all'], ['one', 'Cover one at a time']]} />
           <button className="icon" aria-label="Delete selected box" title="Delete selected box" disabled={sel < 0} onClick={() => { onShapes(shapes.filter((_, i) => i !== sel)); setSel(-1) }}><Trash2 size={16} /></button></div></div>
       <div className="occ edit" ref={pic} tabIndex={0} aria-label="Image with cover boxes" onKeyDown={e => { if ((e.key === 'Backspace' || e.key === 'Delete') && sel >= 0) { onShapes(shapes.filter((_, i) => i !== sel)); setSel(-1) } }}
