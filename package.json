@@ -1,0 +1,44 @@
+{
+  "name": "attending",
+  "productName": "Attending",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A free, offline study app for medicine: library, spaced repetition and organ-system organization.",
+  "author": "jedward925",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "tsc --noEmit && vite build && node scripts/build-main.mjs",
+    "start": "npm run build && electron .",
+    "test": "vitest run",
+    "e2e": "npm run build && node scripts/e2e.mjs",
+    "package": "npm run build && electron-builder --mac dir"
+  },
+  "dependencies": {
+    "@tiptap/extension-highlight": "^3.35.3",
+    "@tiptap/extension-image": "^3.35.3",
+    "@tiptap/extension-placeholder": "^3.35.3",
+    "@tiptap/extension-table": "^3.35.3",
+    "@tiptap/pm": "^3.35.3",
+    "@tiptap/react": "^3.35.3",
+    "@tiptap/starter-kit": "^3.35.3",
+    "dompurify": "^3.5.2",
+    "lucide-react": "^1.96.0",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "ts-fsrs": "^6.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

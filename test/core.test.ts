@@ -1,0 +1,188 @@
+import { mkdtempSync, rmSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, test } from 'vitest'
+import { Core } from '../core/core.ts'
+import { renderCloze } from '../core/cloze.ts'
+import { DEFAULTS, outcomes } from '../core/schedule.ts'
+import { suggest } from '../core/taxonomy.ts'
+import { dayOf, dayStart } from '../core/util.ts'
+import type { Card, Rating } from '../core/types.ts'
+
+let dir: string, core: Core, clock: number
+const MIN = 60000, DAY = 86400000
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'attending-')); clock = new Date(2027, 0, 4, 10).getTime(); core = new Core(dir, () => clock) })
+afterEach(() => { core.db.close(); rmSync(dir, { recursive: true, force: true }) })
+const add = (front: string, x: object = {}) => core.cards.saveNote({ type: 'basic', fields: { front, back: 'b' }, deckId: 1, ...x }).id
+const next = (s = {}) => core.cards.study(s)
+const answer = (r: Rating) => { const c = next().next!; core.cards.answer(c.card.id, r); return c.card.id }
+
+test('cloze: nesting, hints, inactive text', () => {
+  const t = 'A {{c1::b {{c2::c::hint}}}} d'
+  expect(renderCloze(t, 1, false)).toBe('A <span class="cloze">[...]</span> d')
+  expect(renderCloze(t, 2, false)).toBe('A b <span class="cloze">[hint]</span> d')
+  expect(renderCloze(t, 2, true)).toBe('A b <span class="cloze">c</span> d')
+  expect(renderCloze('x {{c1::y', 1, false)).toBe('x {{c1::y')
+})
+
+test('a new card walks the learning steps then graduates', () => {
+  add('q')
+  answer(3)
+  expect(next().next).not.toBeNull()
+  expect(next().next!.card.state).toBe(1)
+  expect(next().next!.card.due_at - clock).toBe(10 * MIN)
+  clock += 10 * MIN
+  answer(3)
+  expect(next().next).toBeNull()
+  const c = core.db.get<Card>('select * from cards')!
+  expect(c.state).toBe(2)
+  expect(c.due_day).toBe(dayOf(clock) + c.interval)
+  clock = dayStart(c.due_day) + 1
+  expect(next().counts.review).toBe(1)
+})
+
+test('again puts the card back at one minute; learn ahead applies only when nothing else is left', () => {
+  add('one'); add('two')
+  const first = answer(1)
+  expect(next().next!.card.id).not.toBe(first)
+  answer(4)
+  expect(next().next!.card.id).toBe(first)
+})
+
+test('buttons keep their order and the preview matches the result', () => {
+  add('q'); answer(4)
+  for (let i = 0; i < 6; i++) {
+    const c = core.db.get<Card>('select * from cards')!
+    clock = dayStart(c.due_day) + 3600000
+    const o = outcomes(c, clock, DEFAULTS)
+    expect(o[2].interval).toBeLessThan(o[3].interval)
+    expect(o[3].interval).toBeLessThan(o[4].interval)
+    core.cards.answer(c.id, 3)
+    expect(core.db.get<Card>('select * from cards')!.interval).toBe(o[3].interval)
+  }
+})
+
+test('the study day turns over at 4 am', () => {
+  expect(dayOf(new Date(2027, 0, 5, 3, 59).getTime())).toBe(dayOf(new Date(2027, 0, 4, 12).getTime()))
+  expect(dayOf(new Date(2027, 0, 5, 4, 0).getTime())).toBe(dayOf(new Date(2027, 0, 4, 12).getTime()) + 1)
+  for (const d of [new Date(2027, 2, 14, 12), new Date(2027, 10, 7, 12)]) expect(dayOf(dayStart(dayOf(d.getTime())))).toBe(dayOf(d.getTime()))
+})
+
+test('an evening review and a morning review one night apart count as one day', () => {
+  add('q'); answer(4)
+  const c = core.db.get<Card>('select * from cards')!
+  const night = new Date(2027, 1, 1, 23).getTime(), base = { ...c, last_review: night }
+  const morning = outcomes(base, new Date(2027, 1, 2, 6).getTime(), DEFAULTS, false)[3]
+  const evening = outcomes(base, new Date(2027, 1, 2, 23).getTime(), DEFAULTS, false)[3]
+  expect(morning.stability).toBeCloseTo(evening.stability, 8)
+})
+
+test('undo restores the card, the log and the counts exactly', () => {
+  add('q')
+  const before = core.db.all('select * from cards')
+  answer(3)
+  expect(core.cards.undo()!.label).toBe('Answer')
+  expect(core.db.all('select * from cards')).toEqual(before)
+  expect(core.db.get('select count(*) n from reviews')!.n).toBe(0)
+  core.cards.undo()
+  expect(core.db.get('select count(*) n from notes')!.n).toBe(0)
+  expect(core.library.search('q')).toHaveLength(0)
+})
+
+test('daily limits hold per deck, through parents, and extra cards lift them', () => {
+  const p = core.cards.saveDeck({ name: 'P', options: { newPerDay: 3 } })
+  const k = core.cards.saveDeck({ name: 'P::K', options: { newPerDay: 2 } })
+  for (let i = 0; i < 5; i++) { add('p' + i, { deckId: p }); add('k' + i, { deckId: k }) }
+  expect(core.cards.counts({ deckId: p }).fresh).toBe(3)
+  expect(core.cards.counts({ deckId: k }).fresh).toBe(2)
+  for (let i = 0; i < 3; i++) { const c = core.cards.study({ deckId: p }).next!; core.cards.answer(c.card.id, 4) }
+  expect(core.cards.counts({ deckId: p }).fresh).toBe(0)
+  expect(core.cards.study({ deckId: p }).heldBack.fresh).toBe(7)
+  core.cards.extraNew(p, 4)
+  expect(core.cards.counts({ deckId: p }).fresh).toBeGreaterThan(0)
+})
+
+test('siblings wait until tomorrow', () => {
+  core.cards.saveNote({ type: 'reversed', fields: { front: 'a', back: 'b' }, deckId: 1 })
+  expect(next().counts.fresh).toBe(1)
+  answer(4)
+  expect(next().next).toBeNull()
+  clock += DAY
+  expect(next().next!.card.ord).toBe(1)
+})
+
+test('a card that keeps failing becomes a leech and is suspended', () => {
+  add('q'); answer(4)
+  core.db.run('update cards set lapses=7, due_day=?', dayOf(clock))
+  const c = next().next!
+  expect(core.cards.answer(c.card.id, 1).leech).toBe(true)
+  expect(core.cards.browse('is:leech is:suspended').total).toBe(1)
+})
+
+test('editing a cloze keeps history on the parts that remain', () => {
+  const { id } = core.cards.saveNote({ type: 'cloze', fields: { text: '{{c1::a}} {{c2::b}}' }, deckId: 1 })
+  answer(4)
+  core.cards.saveNote({ id, type: 'cloze', fields: { text: '{{c1::a}} b {{c3::c}}' }, deckId: 1 })
+  const cs = core.db.all<Card>('select * from cards order by ord')
+  expect(cs.map(c => [c.ord, c.reps])).toEqual([[1, 1], [3, 0]])
+  core.cards.undo()
+  expect(core.db.all<Card>('select * from cards order by ord').map(c => c.ord)).toEqual([1, 2])
+})
+
+test('study and browse by organ system', () => {
+  add('Which valve causes a diastolic murmur in rheumatic heart disease?')
+  add('First step in DKA with a potassium of 3.0 and high glucose?')
+  expect(core.cards.counts({ system: 'cardiovascular' }).fresh).toBe(1)
+  expect(core.cards.browse('system:endocrine').total).toBe(1)
+  expect(core.cards.browse('-system:endocrine').total).toBe(1)
+  expect(() => core.cards.browse('is:nonsense')).toThrow()
+  expect(core.cards.browse('100% "a_b"').total).toBe(0)
+})
+
+test('deleting a deck can be undone in full', () => {
+  const d = core.cards.saveDeck({ name: 'X::Y' })
+  add('q', { deckId: d })
+  core.cards.deleteDeck(core.db.get(`select id from decks where name='X'`)!.id)
+  expect(core.cards.decks().map(x => x.name)).toEqual(['My cards'])
+  core.cards.undo()
+  expect(core.cards.decks().map(x => x.name)).toEqual(['My cards', 'X', 'X::Y'])
+  expect(core.cards.counts({ deckId: d }).fresh).toBe(1)
+})
+
+test('library: search, links, trash and restore', () => {
+  const a = core.library.create('script', { title: 'Gout', systems: ['musculoskeletal'], specialty: 'rheumatology' })
+  const b = core.library.create('note', { title: 'Monoarthritis', sections: [{ key: 'n', label: 'Notes', html: `<p>See <a href="#/item/${a}">Gout</a> and pseudogout</p>` }] })
+  expect(core.library.get(a).backlinks.map(x => x.id)).toEqual([b])
+  expect(core.library.search('pseudog').map(x => x.ref)).toEqual([b])
+  expect(core.library.search('" OR (').length).toBe(0)
+  expect(core.library.list({ system: 'musculoskeletal' })).toHaveLength(1)
+  core.library.trash(a, true)
+  expect(core.library.search('gout').map(x => x.ref)).toEqual([b])
+  core.library.trash(a, false)
+  expect(core.library.list()).toHaveLength(2)
+})
+
+test('files: only PDFs, and a shared file survives until its last use', () => {
+  const pdf = Buffer.from('%PDF-1.4 x')
+  const a = core.library.create('article'), b = core.library.create('article')
+  expect(() => core.attach(a, 'x.pdf', Buffer.from('hello'))).toThrow()
+  const f = core.attach(a, 'x.pdf', pdf), g = core.attach(b, 'y.pdf', pdf), path = core.filePath(f)
+  core.api.removeFile(f); expect(existsSync(path)).toBe(true)
+  core.api.removeFile(g); expect(existsSync(path)).toBe(false)
+})
+
+test('backup and restore bring everything back', () => {
+  add('keep me')
+  const name = core.backup()
+  clock += 5000
+  core.cards.deleteNotes(core.db.all('select id from notes').map(r => r.id))
+  core.restore(name)
+  expect(core.cards.browse('keep').total).toBe(1)
+  expect(core.listBackups().length).toBe(2)
+})
+
+test('suggestions read whole words', () => {
+  expect(suggest('ST elevation after a myocardial infarction').systems[0]).toBe('cardiovascular')
+  expect(suggest('A FIB-4 score reliably rules out liver fibrosis').systems[0]).toBe('gastrointestinal')
+  expect(suggest('hello there').systems).toEqual([])
+})

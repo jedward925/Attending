@@ -1,0 +1,108 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, protocol, shell } from 'electron'
+import { existsSync, readFileSync } from 'node:fs'
+import { basename, extname, join, normalize } from 'node:path'
+import { Core } from '../core/core.ts'
+
+const HIDDEN = process.env.ATTENDING_HIDDEN === '1'
+const ORIGIN = 'attending://app'
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.pdf': 'application/pdf', '.svg': 'image/svg+xml', '.png': 'image/png',
+  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.mp4': 'video/mp4', '.ttf': 'font/ttf', '.woff2': 'font/woff2',
+}
+
+if (process.env.ATTENDING_DIR) app.setPath('userData', join(process.env.ATTENDING_DIR, 'browser'))
+protocol.registerSchemesAsPrivileged([{ scheme: 'attending', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }])
+
+let core: Core
+let win: BrowserWindow | null = null
+
+function serve(request: Request): Response {
+  const url = new URL(request.url)
+  if (url.host !== 'app') return new Response(null, { status: 404 })
+  const path = decodeURIComponent(url.pathname)
+  const root = join(__dirname, 'renderer')
+  const kind = path.match(/^\/(media|files)\/([\w.-]+)$/)
+  const file = kind ? join(kind[1] === 'media' ? core.media : core.files, basename(kind[2])) : join(root, normalize(path === '/' ? '/index.html' : path))
+  if ((!kind && !file.startsWith(root)) || !existsSync(file)) return new Response(null, { status: 404 })
+  return new Response(new Uint8Array(readFileSync(file)), { headers: { 'content-type': TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream', 'x-content-type-options': 'nosniff', ...(extname(file) === '.svg' ? { 'content-security-policy': "script-src 'none'" } : {}) } })
+}
+
+function openWindow() {
+  win = new BrowserWindow({
+    width: 1280, height: 860, minWidth: 860, minHeight: 600, show: false, title: 'Attending', titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 18 },
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#101514' : '#ffffff',
+    webPreferences: { preload: join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: !HIDDEN },
+  })
+  win.once('ready-to-show', () => { if (!HIDDEN) win?.show() })
+  win.on('closed', () => { win = null })
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) shell.openExternal(url); return { action: 'deny' } })
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(ORIGIN + '/')) { e.preventDefault(); if (/^https?:/i.test(url)) shell.openExternal(url) } })
+  win.webContents.session.setPermissionRequestHandler((_, permission, ok) => ok(permission === 'clipboard-sanitized-write'))
+  win.webContents.on('context-menu', (_, p) => {
+    const items: Electron.MenuItemConstructorOptions[] = [
+      ...p.dictionarySuggestions.map(s => ({ label: s, click: () => win?.webContents.replaceMisspelling(s) })),
+      ...(p.misspelledWord ? [{ label: 'Add to dictionary', click: () => win?.webContents.session.addWordToSpellCheckerDictionary(p.misspelledWord) }, { type: 'separator' as const }] : []),
+      ...(p.isEditable ? [{ role: 'cut' as const }, { role: 'copy' as const }, { role: 'paste' as const }] : p.selectionText ? [{ role: 'copy' as const }] : []),
+    ]
+    if (items.length && win) Menu.buildFromTemplate(items).popup({ window: win })
+  })
+  win.loadURL(ORIGIN + '/')
+}
+
+const native: Record<string, (...a: any[]) => unknown> = {
+  openFile: (id: number) => shell.openPath(core.filePath(id)),
+  openFolder: () => shell.openPath(core.dir),
+  theme: (t: 'system' | 'light' | 'dark') => { nativeTheme.themeSource = t },
+  pickFolder: async () => {
+    const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory', 'createDirectory'], buttonLabel: 'Use this folder' })
+    return r.canceled ? null : r.filePaths[0]
+  },
+}
+
+function handle(channel: string, table: () => Record<string, (...a: any[]) => unknown>) {
+  ipcMain.handle(channel, async (e, method: string, args: unknown[]) => {
+    try {
+      if (!e.senderFrame?.url.startsWith(ORIGIN + '/') || !Object.hasOwn(table(), method)) throw new Error('That action is not available.')
+      return { value: await table()[method](...args) }
+    } catch (err) {
+      console.error(method, err)
+      return { error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+}
+
+function menu() {
+  const send = (cmd: string) => () => win?.webContents.send('menu', cmd)
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { label: 'Attending', submenu: [{ role: 'about' }, { type: 'separator' }, { label: 'Settings…', accelerator: 'Cmd+,', click: send('settings') }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] },
+    { label: 'File', submenu: [{ label: 'New card', accelerator: 'Cmd+N', click: send('card') }, { label: 'New library entry', accelerator: 'Cmd+Shift+N', click: send('entry') }, { label: 'Search everything', accelerator: 'Cmd+K', click: send('search') }, { type: 'separator' }, { role: 'close' }] },
+    { role: 'editMenu' },
+    { label: 'View', submenu: [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }, ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' as const }])] },
+    { role: 'windowMenu' },
+  ]))
+}
+
+if (!app.requestSingleInstanceLock()) app.quit()
+else {
+  app.on('second-instance', () => { if (win) { win.restore(); win.focus() } else openWindow() })
+  app.whenReady().then(() => {
+    try {
+      core = new Core(join(app.getPath('userData'), process.env.ATTENDING_DIR ? '../library' : 'Library'))
+    } catch (e) {
+      dialog.showErrorBox('Attending could not open your library', `${e instanceof Error ? e.message : e}\n\nNothing was changed. Backups are in the Library folder.`)
+      return app.quit()
+    }
+    protocol.handle('attending', serve)
+    nativeTheme.themeSource = core.settings().theme
+    handle('api', () => core.api)
+    handle('native', () => native)
+    menu()
+    openWindow()
+    const backup = () => { try { core.dailyBackup() } catch (e) { console.error('backup', e) } }
+    setTimeout(backup, 4000)
+    setInterval(backup, 3600000)
+  })
+  app.on('activate', () => { if (!win && core) openWindow() })
+  app.on('window-all-closed', () => { if (process.platform !== 'darwin' || HIDDEN) app.quit() })
+  app.on('will-quit', () => { try { core?.db.close() } catch (e) { console.error(e) } })
+}
