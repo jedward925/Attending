@@ -6,6 +6,11 @@ import { api, attempt, go, refresh, toast, useData } from './api.ts'
 import { ago, Confirm, Dialog, KindIcon, plural, Seg, SystemIcon } from './ui.tsx'
 import { addPdf } from './item.tsx'
 import { PaperSearch } from './learn.tsx'
+import { useAi } from './ai.tsx'
+import { fillingAll, startFillAll } from './beside.tsx'
+import { ai } from './api.ts'
+
+const CASE = /C\s*a\s*s\s*e\s+\d+\s*-\s*20\d\d|C\s*a\s*s\s*e\s*R\s*e\s*c\s*o\s*r\s*d\s*s\s+o\s*f|P\s*r\s*e\s*s\s*e\s*n\s*t\s*a\s*t\s*i\s*o\s*n\s+o\s*f\s+C\s*a\s*s\s*e|\bCase Report\b/
 
 export async function importPdfs(files: File[], preset = {}) {
   let last = 0
@@ -15,6 +20,7 @@ export async function importPdfs(files: File[], preset = {}) {
     const r = await addPdf(id, f)
     if (!r) { if (!(await api.item(id)).files.length) { await api.destroyItem(id); continue } }
     else {
+      if (CASE.test(r.text.slice(0, 2500))) await api.retype(id, 'case')
       const s = await api.suggest(r.text.slice(0, 6000), r.title)
       const doi = r.text.slice(0, 8000).match(/\b10\.\d{4,9}\/[^\s"<>]+[^\s"<>.,;)]/)?.[0]
       await api.saveItem({ id, ...(r.title.length > 12 && !/\.(docx?|pdf|indd|tex)$|^microsoft word/i.test(r.title) ? { title: r.title } : {}), ...(!('systems' in preset) ? s : {}), source: doi ? { doi } : {} })
@@ -22,7 +28,11 @@ export async function importPdfs(files: File[], preset = {}) {
     last = id
   }
   refresh()
-  if (last) files.length === 1 ? go('item/' + last) : toast('Articles added')
+  if (!last) return
+  if (files.length === 1) return go('item/' + last)
+  toast('Articles added')
+  const s = await ai.status()
+  if (s.ready && s.provider === 'local') startFillAll()
 }
 
 export function NewEntry({ onClose, preset }: { onClose: () => void; preset?: object }) {
@@ -39,6 +49,7 @@ export function LibraryPage({ q, group, setGroup, onNew }: { q: URLSearchParams;
   const [compare, setCompare] = useState<number[]>([])
   const [papers, setPapers] = useState(false)
   const [ask, setAsk] = useState(false)
+  const [waiting] = useData(() => api.waiting(), []), model = useAi(), all = fillingAll.use(), [sure, setSure] = useState(false)
   const to = (p: Record<string, string | undefined>) => { const n = new URLSearchParams(Object.entries({ kind, system, specialty, ...p }).filter(x => x[1]) as [string, string][]); go('library?' + n) }
   const cats = group === 'system' ? SYSTEMS : SPECIALTIES, cur = group === 'system' ? system : specialty
   const tally = (group === 'system' ? o?.systems : o?.specialties) ?? {}
@@ -66,6 +77,8 @@ export function LibraryPage({ q, group, setGroup, onNew }: { q: URLSearchParams;
             <button className="primary" onClick={() => onNew(preset)}><Plus size={16} />New entry</button></>}</div></div>
         {!trashed && <div className="row apart"><div className="tabs" role="group" aria-label="Kind"><button aria-pressed={!kind} onClick={() => to({ kind: undefined })}>All</button>{KINDS.map(k => <button key={k.id} aria-pressed={kind === k.id} onClick={() => to({ kind: k.id })}>{k.plural}</button>)}</div>
           <label className="inline">Sort <select value={sort} onChange={e => setSort(e.target.value as 'modified')}><option value="modified">Last edited</option><option value="title">Title</option></select></label></div>}
+        {!trashed && !cur && (!kind || kind === 'case' || kind === 'article') && model?.ready && (all.job || !!waiting?.length) && <div className="notice row wrap">{all.job ? <><progress value={all.done} max={all.of || 1} aria-label="Filling in entries" /><span className="grow">{all.of ? `Filling in ${Math.min(all.done + 1, all.of)} of ${all.of}` : 'Starting'}. You can keep working.</span><button onClick={() => ai.cancel(all.job)}>Stop</button></>
+          : <><span className="grow">{plural(waiting!.length, 'case or article has', 'cases and articles have')} empty sections that can be filled in from the paper.</span><button onClick={() => model.provider === 'local' ? startFillAll() : setSure(true)}>Fill them in</button></>}</div>}
         {kind === 'script' && !!items?.length && <p className="quiet">Tick two or three scripts to compare them side by side. {compare.length > 1 && <button onClick={() => go('compare?ids=' + compare.join(','))}>Compare {compare.length}</button>}</p>}
         <div className="list">{items?.map(i => (
           <div className="entry-row" key={i.id}>
@@ -75,6 +88,7 @@ export function LibraryPage({ q, group, setGroup, onNew }: { q: URLSearchParams;
           </div>))}</div>
         {items && !items.length && <div className="empty">{trashed ? <p>The trash is empty.</p> : <><p>{cur || kind ? 'Nothing here yet.' : 'Your library is empty. Start with something you saw or read today, or drop a PDF here.'}</p><button onClick={() => onNew(preset)}><Plus size={15} />New entry</button></>}</div>}
       </div>
+      {sure && <Confirm title="Fill these in with your connected service?" body={`The text of ${plural(waiting?.length ?? 0, 'paper')} will be sent to the service you connected, and it may charge you for it. The free model does this on your Mac at no cost.`} action="Send and fill in" onClose={() => setSure(false)} onYes={startFillAll} />}
       {papers && <PaperSearch onClose={() => setPapers(false)} />}
       {ask && <Confirm title="Empty the trash?" body="These entries and their PDFs will be deleted for good. Cards made from them stay." action="Empty trash" onClose={() => setAsk(false)} onYes={async () => { await attempt(api.emptyTrash()); refresh(); go('library') }} />}
     </div>

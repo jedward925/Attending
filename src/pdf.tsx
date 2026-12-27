@@ -21,7 +21,20 @@ export async function readPdf(f: { id: number; stored: string }) {
   } finally { task.destroy() }
 }
 
-export function PdfView({ file, onQuote, onDraft }: { file: FileRow; onQuote: (text: string, page: number) => void; onDraft: (text: string) => void }) {
+const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '')
+function light(layer: HTMLElement, quote: string): HTMLElement | null {
+  const spans = [...layer.querySelectorAll<HTMLElement>('span')].filter(s => !s.firstElementChild), at: number[] = []
+  let all = ''
+  spans.forEach((s, i) => { const t = norm(s.textContent ?? ''); all += t; for (let k = 0; k < t.length; k++) at.push(i) })
+  const q = norm(quote), hit = new Set<number>(), size = Math.min(26, q.length)
+  for (let i = 0; i + size <= q.length && size > 5; i += Math.min(9, Math.max(1, q.length - size - i))) { const p = all.indexOf(q.slice(i, i + size)); if (p >= 0) for (let k = p; k < p + size; k++) hit.add(at[k]) }
+  spans.forEach((s, i) => s.classList.toggle('lit', hit.has(i)))
+  return hit.size ? spans[Math.min(...hit)] : null
+}
+function bring(el: HTMLElement | null | undefined, middle: boolean) { const box = el?.closest<HTMLElement>('.pages'); if (el && box) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - (middle ? box.clientHeight / 2 : 8) }
+export interface Spot { page: number; quote: string }
+
+export function PdfView({ file, spot, onQuote, onDraft }: { file: FileRow; spot?: Spot | null; onQuote: (text: string, page: number) => void; onDraft: (text: string) => void }) {
   const box = useRef<HTMLDivElement>(null)
   const [doc, setDoc] = useState<pdfjs.PDFDocumentProxy | null>(null)
   const [error, setError] = useState('')
@@ -35,6 +48,7 @@ export function PdfView({ file, onQuote, onDraft }: { file: FileRow; onQuote: (t
     return () => { live = false; setDoc(null); task.destroy() }
   }, [file.stored])
   useEffect(() => { const ro = new ResizeObserver(() => setWidth(box.current?.clientWidth ?? 0)); ro.observe(box.current!); return () => ro.disconnect() }, [])
+  useEffect(() => { if (doc && width && spot) bring(box.current?.querySelector<HTMLElement>(`[data-page="${spot.page}"]`), false) }, [doc, !!width, spot])
   const up = () => setTimeout(() => {
     const s = getSelection(), text = s?.toString().replace(/\s+/g, ' ').trim() ?? ''
     const el = s?.anchorNode?.parentElement?.closest<HTMLElement>('[data-page]')
@@ -49,7 +63,7 @@ export function PdfView({ file, onQuote, onDraft }: { file: FileRow; onQuote: (t
         <button className="tool" aria-label="Open in Preview" title="Open in Preview" onClick={() => attempt(native.openFile(file.id))}><ExternalLink size={15} /></button></div>
       <div className="pages" ref={box} onMouseUp={up}>
         {error && <p className="empty">{error}</p>}
-        {doc && width > 0 && Array.from({ length: doc.numPages }, (_, i) => <Page key={i} doc={doc} n={i + 1} width={(width - 32) * zoom} />)}
+        {doc && width > 0 && Array.from({ length: doc.numPages }, (_, i) => <Page key={i} doc={doc} n={i + 1} width={(width - 32) * zoom} spot={spot && (spot.page === i + 1 || spot.page === i) ? spot : null} />)}
         {pick && <button className="primary float" style={{ left: pick.x, top: pick.y }} onMouseDown={e => e.preventDefault()} onClick={() => { onQuote(pick.text, pick.page); setPick(null) }}>Make card</button>}
         {pick && <button className="float" style={{ left: pick.x + 98, top: pick.y }} onMouseDown={e => e.preventDefault()} onClick={() => { onDraft(pick.text); setPick(null) }}>Draft cards</button>}
       </div>
@@ -57,7 +71,8 @@ export function PdfView({ file, onQuote, onDraft }: { file: FileRow; onQuote: (t
   )
 }
 
-function Page({ doc, n, width }: { doc: pdfjs.PDFDocumentProxy; n: number; width: number }) {
+function Page({ doc, n, width, spot }: { doc: pdfjs.PDFDocumentProxy; n: number; width: number; spot: Spot | null }) {
+  const [drawn, setDrawn] = useState(0)
   const el = useRef<HTMLDivElement>(null)
   const [ratio, setRatio] = useState(1.294)
   const [near, setNear] = useState(false)
@@ -80,9 +95,15 @@ function Page({ doc, n, width }: { doc: pdfjs.PDFDocumentProxy; n: number; width
       if (!live) return
       layer = new pdfjs.TextLayer({ textContentSource: page.streamTextContent(), container: text, viewport: view })
       await layer.render()
-      if (live) host.replaceChildren(canvas, text)
+      if (live) { host.replaceChildren(canvas, text); setDrawn(d => d + 1) }
     })().catch(e => { if (e?.name !== 'RenderingCancelledException' && e?.name !== 'AbortException' && live) console.error(e) })
     return () => { live = false; render?.cancel(); layer?.cancel(); host.replaceChildren() }
   }, [near, width, doc, n])
+  useEffect(() => {
+    const text = el.current?.querySelector<HTMLElement>('.textLayer')
+    if (!text) return
+    const first = light(text, spot?.quote ?? '')
+    if (first && spot?.page === n) bring(first, true)
+  }, [drawn, spot])
   return <div className="page" data-page={n} ref={el} style={{ width, height: width * ratio }} />
 }

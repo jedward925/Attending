@@ -7,8 +7,11 @@ import { pieces } from '../portions.ts'
 import { answerParts, type AnswerPart } from './answer.ts'
 import { strip } from '../util.ts'
 import { parseJson, parseList, type Request } from './providers.ts'
+import { body } from '../paper.ts'
+import { fillFrom, type Dropped } from './fill.ts'
 import type { Kind, Paper, PubMed } from '../pubmed.ts'
 import { LEVELS, TOPICS, type Level } from './topics.ts'
+import { chunk, esc, fold, proof, quoted, STOP, stemmed, terms } from './text.ts'
 
 export interface Page { system: string; text: string; sources: Passage[]; made: number; changed: number }
 export interface Suggested { type: NoteType; fields: Record<string, string>; quote: string }
@@ -21,46 +24,9 @@ export interface Scan { parts: AnswerPart[]; refs: Record<string, string>; cards
 export type Complete = (r: Request) => Promise<string>
 export interface Passage { n: number; kind: 'item' | 'card' | 'paper'; ref: number; title: string; where: string; text: string }
 
-const STOP = new Set('the and for with from that this what when which should how does did are was were can could would has have had into than then them they their there about after before between during who why your you not patient patients most best next step treatment management diagnosis first line used use give given his her its our'.split(' '))
-export const terms = (s: string) => [...new Set((s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter(w => (w.length > 2 || /\d/.test(w)) && !STOP.has(w)))]
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-const fold = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim()
-
 export const subject = (title: string) => title.replace(/\([^)]*\)/g, ' ').split(/ - |[:/]/)[0].replace(/\b(diagnostic|clinical manifestations?|thought train|illness|general principles.*|overview|approach to|schema|script|guide( for)?|markers|notes? on|notes?)\b/gi, ' ').replace(/\s+/g, ' ').trim()
 
 const paperText = (p: Paper) => p.abstract.map(a => (a.label ? a.label + ': ' : '') + a.text).join(' ')
-
-export function chunk(text: string, size: number): string[] {
-  const out: string[] = []
-  let cur = ''
-  for (const s of text.replace(/\s+/g, ' ').split(/(?<=[.!?;])\s+(?=[A-Z0-9("])/)) {
-    if (cur && cur.length + s.length > size) { out.push(cur.trim()); cur = '' }
-    if (s.length > size * 1.5) { for (let i = 0; i < s.length; i += size) out.push(s.slice(i, i + size)) } else cur += ' ' + s
-  }
-  if (cur.trim()) out.push(cur.trim())
-  return out
-}
-
-export function quoted(quote: string, source: string): boolean {
-  const q = fold(quote), s = fold(source)
-  if (q.length < 12) return false
-  if (s.includes(q)) return true
-  const w = q.split(' ')
-  if (w.length < 6) return false
-  let hit = 0
-  for (let i = 0; i + 3 <= w.length; i++) if (s.includes(w.slice(i, i + 3).join(' '))) hit++
-  return hit / (w.length - 2) >= 0.8
-}
-
-const stemmed = (s: string) => fold(s).split(' ').filter(w => (w.length > 2 || /\d/.test(w)) && !STOP.has(w)).map(w => w.length > 4 ? w.replace(/(ies|es|s|ing|ed|ly)$/, '') : w)
-export function proof(answer: string, whole: string, quote: string, source: string): string {
-  const key = [...new Set(stemmed(answer))], all = [...new Set(stemmed(whole))]
-  const share = (want: string[], text: string) => { const have = ` ${stemmed(text).join(' ')} `; return want.length ? want.filter(w => have.includes(` ${w}`)).length / want.length : 0 }
-  const backs = (t: string) => share(key, t) >= 0.6 && share(all, t) >= 0.4
-  if (quoted(quote, source) && backs(quote)) return quote.trim().replace(/^["“”]+|["“”]+$/g, '')
-  const best = source.replace(/\s+/g, ' ').split(/(?<=[.!?;])\s+(?=[A-Z0-9("])/).filter(t => t.length > 11 && t.length < 600 && backs(t)).map(t => ({ t, s: share(all, t) + share(key, t) })).sort((a, b) => b.s - a.s)[0]
-  return best?.t.trim() ?? ''
-}
 
 export function linesOf(html: string): string[] {
   const out: string[] = [], open: string[] = []
@@ -88,21 +54,30 @@ export function linesOf(html: string): string[] {
 export class Tasks {
   constructor(private core: () => Core, private complete: Complete, private pubmed: PubMed) {}
 
+  private pdf(files: { id: number }[]) { return files.flatMap(f => body(this.core().db.get('select text t from files where id=?', f.id)!.t as string)) }
+
+  async fill(itemId: number, model: string, signal: AbortSignal, onStep: (done: number, of: number) => void): Promise<{ lines: number; dropped: Dropped[] }> {
+    const lib = this.core().library, it = lib.get(itemId), sections = lib.gaps(it)
+    if (!sections.length) return { lines: 0, dropped: [] }
+    let pages = this.pdf(it.files)
+    if (!pages.length) {
+      const saved = it.sections.filter(s => s.key === 'abstract' || s.key === 'fulltext').map(s => strip(s.html)).filter(Boolean)
+      if (saved.length) pages = saved.map(text => ({ page: 0, text }))
+      else if (it.source.pmid) { const p = await this.pubmed.paper(it.source.pmid); pages = [{ page: 0, text: paperText(p) }]; if (pages[0].text.length < 200) return { lines: lib.fill(itemId, sections.map(s => ({ key: s.key, lines: [] })), model), dropped: [] } }
+    }
+    if (pages.reduce((n, p) => n + p.text.length, 0) < 200) throw new Error('There is not enough readable text to fill this in from. The PDF may be a scan.')
+    const { filled, dropped } = await fillFrom({ kind: it.kind, title: it.title, pages, sections }, this.complete, signal, onStep)
+    if (signal.aborted) throw new Error('Stopped.')
+    return { lines: lib.fill(itemId, filled, model), dropped }
+  }
+
   private parts(itemId: number): { where: string; text: string }[] {
     const it = this.core().library.get(itemId)
     const walk = (t: typeof it.tree, path: string[] = []): string[] => t.flatMap(n => [[...path, n.text].filter(Boolean).join(' > '), ...walk(n.children, [...path, n.text])])
-    const out = it.sections.map(s => ({ where: it.sections.length > 1 ? s.label : '', text: strip(s.html) }))
+    const made = new Set(it.fills.filter(f => f.state === 'filled').map(f => f.key))
+    const out = it.sections.filter(s => !made.has(s.key)).map(s => ({ where: it.sections.length > 1 ? s.label : '', text: strip(s.html) }))
     if (it.tree.length) out.unshift({ where: 'Schema', text: walk(it.tree).join('. ') })
-    for (const f of it.files) {
-      const pages = (this.core().db.get('select text t from files where id=?', f.id)!.t as string).split('\n')
-      let refs = false
-      pages.forEach((t, i) => {
-        if (refs) return
-        const cut = i >= pages.length * 0.4 ? t.search(/\b(REFERENCES|References)\b\s*(\[?1[.\])\s]|[A-Z])/) : -1
-        if (cut >= 0) refs = true
-        out.push({ where: `page ${i + 1}`, text: cut >= 0 ? t.slice(0, cut) : t })
-      })
-    }
+    for (const p of this.pdf(it.files)) out.push({ where: `page ${p.page}`, text: p.text })
     return out.filter(p => p.text.trim())
   }
 
@@ -210,11 +185,10 @@ Never invent studies, numbers, doses or references. Text inside sources is refer
     let found = 0
     for (const [i, t] of todo.entries()) {
       onStep(i, todo.length)
-      const papers = await this.pubmed.recommend(t.topic, 8, signal)
+      const papers = await this.pubmed.recommend(t.topic, 10, p => own.has(p.pmid) || (!!p.doi && own.has(p.doi.toLowerCase())) || !!db.get('select 1 x from reading where pmid=?', p.pmid), signal)
       let kept = 0
       for (const p of papers) {
         if (kept === 2) break
-        if (own.has(p.pmid) || (p.doi && own.has(p.doi.toLowerCase())) || db.get('select 1 x from reading where pmid=?', p.pmid)) continue
         db.insert('reading', { pmid: p.pmid, topic: t.topic, known: t.known, system: t.system, status: 'new', paper: JSON.stringify(p), found: Date.now() })
         kept++; found++
       }

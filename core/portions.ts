@@ -75,7 +75,7 @@ export function partOf(p: Pick<Piece, 'heading' | 'path'>): Part {
   return 'More'
 }
 
-export interface Portion { id: string; itemId: number; title: string; kind: ItemKind; heading: string; path: string[]; html: string; words: number; part: Part; on: boolean }
+export interface Portion { id: string; itemId: number; title: string; kind: ItemKind; heading: string; path: string[]; html: string; words: number; part: Part; on: boolean; filled: boolean }
 const STOP = new Set('the and for with from that this what when which how does did are was were can has have had into than then them their there about after before between during who why your you not patient patients syndrome disease acute chronic'.split(' '))
 const fold = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim()
 const root = (w: string) => w.length > 5 ? w.replace(/(ies|es|s)$/, '').replace(/(ic|al|ing|ed|y)$/, '') : w.replace(/s$/, '')
@@ -95,6 +95,7 @@ export function gather(library: Library, o: { topic?: string; system?: string; i
   for (const s of list) {
     const it = library.get(s.id)
     const parts = pieces(it.sections.filter(x => x.key !== 'abstract' && x.key !== 'fulltext'))
+    const made = library.filled(s.id), names = new Set(it.sections.filter(x => made.has(x.key)).map(x => x.label))
     const named = wants.some(w => has(it.title, w))
     for (const p of parts) {
       const text = strip(p.html)
@@ -103,7 +104,7 @@ export function gather(library: Library, o: { topic?: string; system?: string; i
       const headed = wants.some(w => has(`${it.title} ${where}`, w)), told = wants.some(w => has(text, w))
       const often = wants.length ? Math.max(...wants.map(w => Math.min(...w.map(r => ` ${fold(text)} `.split(at(r)).length - 1)))) : 0
       if (wants.length && !named && !headed && !told) continue
-      out.push({ id: `${it.id}|${p.spot}`, itemId: it.id, title: it.title || 'Untitled', kind: it.kind, heading: p.heading, path: p.path, html: p.html, words: text.split(' ').filter(Boolean).length, part: partOf(p), on: !wants.length || named || headed || often > 1, score: named ? 3 : headed ? 2 : often > 1 ? 1 : 0 })
+      out.push({ id: `${it.id}|${p.spot}`, itemId: it.id, title: it.title || 'Untitled', kind: it.kind, heading: p.heading, path: p.path, html: p.html, words: text.split(' ').filter(Boolean).length, part: partOf(p), filled: names.has(p.path[0]), on: !names.has(p.path[0]) && (!wants.length || named || headed || often > 1), score: named ? 3 : headed ? 2 : often > 1 ? 1 : 0 })
     }
   }
   const best = new Map<number, number>()

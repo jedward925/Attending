@@ -10,7 +10,7 @@ import { PubMed, type Kind } from '../core/pubmed.ts'
 import { Tasks } from '../core/ai/tasks.ts'
 
 type Outside = Exclude<ProviderId, 'local'>
-export type AiEvent = { kind: 'status' } | { kind: 'text' | 'stage'; job: string; text: string } | { kind: 'progress'; job: string; done: number; of: number } | { kind: 'web'; web: Web }
+export type AiEvent = { kind: 'status' } | { kind: 'text' | 'stage'; job: string; text: string } | { kind: 'progress'; job: string; done: number; of: number } | { kind: 'web'; web: Web } | { kind: 'filled'; item: number }
 
 export function createAi(core: () => Core, dir: string, memoryOnly: boolean, visit: (url: string) => void, send: (e: AiEvent) => void) {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -54,6 +54,14 @@ export function createAi(core: () => Core, dir: string, memoryOnly: boolean, vis
     try { return await run(c.signal) } finally { jobs.delete(id) }
   }
 
+  const filling = new Set<number>()
+  const fill = async (item: number, signal: AbortSignal, onStep: (done: number, of: number) => void) => {
+    if (filling.has(item)) throw new Error('This entry is already being filled in.')
+    filling.add(item)
+    const s = core().settings()
+    try { return await tasks.fill(item, s.provider === 'local' ? s.localModel : s.models[s.provider] ?? s.provider, signal, onStep) } finally { filling.delete(item) }
+  }
+
   const api = {
     status: () => {
       const s = core().settings(), l = local.status()
@@ -83,10 +91,21 @@ export function createAi(core: () => Core, dir: string, memoryOnly: boolean, vis
     ideas: () => tasks.ideas(),
     brain: (system: string) => tasks.brain(system),
     writePage: (id: string, system: string) => job(id, s => tasks.writePage(system, s, text => send({ kind: 'text', job: id, text }))),
-    papers: (query: string, kind: Kind) => pubmed.search(query, kind, 15),
+    papers: (query: string, kind: Kind) => pubmed.browse(query, kind, 15),
     addPaper: (pmid: string) => tasks.addPaper(pmid),
     openPaper: (pmid: string) => { if (/^\d+$/.test(pmid)) visit(`https://pubmed.ncbi.nlm.nih.gov/${pmid}/`) },
     draft: (id: string, o: Parameters<Tasks['draft']>[0]) => job(id, s => tasks.draft(o, s, (done, of) => send({ kind: 'progress', job: id, done, of }))),
+    fill: (id: string, itemId: number) => job(id, s => fill(itemId, s, (done, of) => send({ kind: 'progress', job: id, done, of }))),
+    fillAll: (id: string) => job(id, async s => {
+      const todo = core().library.waiting()
+      let filled = 0, failed = ''
+      for (const [i, item] of todo.entries()) {
+        send({ kind: 'progress', job: id, done: i, of: todo.length })
+        if (filling.has(item)) continue
+        try { await fill(item, s, () => {}); filled++; send({ kind: 'filled', item }) } catch (e) { if (s.aborted || i === 0) throw e; failed = (e as Error).message }
+      }
+      return { filled, failed }
+    }),
     topics: () => tasks.topics(),
     reading: () => tasks.reading(),
     findReading: (id: string) => job(id, s => tasks.findReading(s, (done, of) => send({ kind: 'progress', job: id, done, of }))),

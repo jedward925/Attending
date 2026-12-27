@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import electron from 'electron'
-import { ANSWER, start } from './fake-model.ts'
+import { ANSWER, CASE, start } from './fake-model.ts'
 
 const part = process.argv[2] ?? 'core'
 const dir = mkdtempSync(join(tmpdir(), 'attending-e2e-'))
@@ -19,6 +19,18 @@ function pdf(lines) {
   const x = out.length
   return out + `xref\n0 7\n0000000000 65535 f \n${at.map(a => String(a).padStart(10, '0') + ' 00000 n \n').join('')}trailer<</Size 7/Root 1 0 R/Info 6 0 R>>\nstartxref\n${x}\n%%EOF`
 }
+function pages(list) {
+  const objs = ['<</Type/Catalog/Pages 2 0 R>>', `<</Type/Pages/Kids[${list.map((_, i) => `${4 + i * 2} 0 R`).join(' ')}]/Count ${list.length}>>`, '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>']
+  list.forEach((t, i) => {
+    const lines = t.match(/.{1,70}(?:\s|$)/g).map(l => l.trim()), text = 'BT /F1 14 Tf 60 720 Td 20 TL ' + lines.map(l => `(${l}) Tj T*`).join(' ') + ' ET'
+    objs.push(`<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents ${5 + i * 2} 0 R/Resources<</Font<</F1 3 0 R>>>>>>`, `<</Length ${text.length}>>stream\n${text}\nendstream`)
+  })
+  let out = '%PDF-1.4\n'
+  const at = objs.map((o, i) => { const p = out.length; out += `${i + 1} 0 obj${o}endobj\n`; return p }), x = out.length
+  return out + `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${at.map(a => String(a).padStart(10, '0') + ' 00000 n \n').join('')}trailer<</Size ${objs.length + 1}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`
+}
+const casePath = join(dir, 'case.pdf')
+writeFileSync(casePath, pages(CASE))
 const pdfPath = join(dir, 'sample.pdf')
 writeFileSync(pdfPath, pdf(['Loop diuretics relieve congestion in acute heart failure.', 'Check potassium and creatinine every day.']))
 
@@ -195,6 +207,27 @@ try {
     await p.keyboard.press('a'); await p.getByText('Draft 1 of 1').waitFor()
     await p.keyboard.press('x'); await p.getByRole('heading', { name: 'No drafts waiting' }).waitFor()
     assert.equal((await call('browse', `item:${id}`)).value.total, 1)
+  })
+  await step('a case fills in from its PDF and points back to the page', async () => {
+    const note = (await call('createItem', 'note', { title: 'Septic arthritis', sections: [{ key: 'notes', label: 'Notes', html: '<p>Synovial fluid white cells above 50,000 suggest septic arthritis. Drainage and antibiotics for a swollen knee.</p>' }] })).value
+    for (const t of ['Asthma', 'Migraine', 'Hypothyroidism', 'Psoriasis', 'Glaucoma', 'Hepatitis']) await call('createItem', 'note', { title: t, sections: [{ key: 'notes', label: 'Notes', html: `<p>${t} is seen in the clinic.</p>` }] })
+    await p.evaluate(() => { location.hash = '#/library' }); await p.locator('.head input[type=file]').setInputFiles(casePath)
+    await p.locator('.kindline', { hasText: 'Case' }).waitFor(); await btn('Fill in').click(); await btn('Send and fill in').click()
+    const found = p.getByRole('textbox', { name: 'Exam and data' }); await found.locator('li', { hasText: '82,000' }).waitFor()
+    assert.equal(await p.getByText('Gout was the final diagnosis').count(), 0)
+    const id = +(await p.evaluate(() => location.hash)).match(/\d+/)[0]
+    await found.getByRole('link', { name: 'p. 2' }).click(); await p.locator('[data-page="2"] .lit', { hasText: '82,000' }).waitFor(); await shot('50-filled')
+    await p.getByRole('textbox', { name: 'Presentation', exact: true }).click(); await p.keyboard.press('Meta+ArrowDown'); await p.keyboard.type(' My addition.'); await p.getByText('Saved', { exact: true }).waitFor()
+    assert.match((await call('item', id)).value.sections.find(s => s.key === 'exam-and-data').html, /82,000/)
+    await p.locator('.mine').getByRole('button', { name: 'Septic arthritis' }).click(); await p.locator('.pane .peek', { hasText: 'above 50,000' }).waitFor(); await shot('51-note-beside'); await p.locator('.peek').getByRole('button', { name: 'Close' }).click()
+    await call('saveItem', { id, tags: ['to-read'] }); await p.evaluate(i => { location.hash = '#/item/' + i }, note)
+    await p.locator('.beside h3', { hasText: 'Related cases' }).waitFor(); await shot('52-related-cases'); await p.locator('.beside').getByRole('button', { name: /case/i }).first().click()
+    await p.locator('.beside .peek', { hasText: '82,000' }).waitFor(); assert.equal(await p.getByText('The final diagnosis was septic').count(), 0)
+    await p.locator('.peek').getByRole('button', { name: 'Show the differential and diagnosis' }).click(); await p.getByText('The final diagnosis was septic').waitFor()
+    await p.locator('.peek').getByRole('button', { name: 'Open' }).click(); await btn('Show them').waitFor(); await shot('53-covered'); await btn('Show them').click(); await p.getByRole('textbox', { name: 'Diagnosis and course' }).waitFor()
+    await btn('Clear').click(); await p.getByText('Some sections are empty').waitFor()
+    const left = (await call('item', id)).value.sections.filter(s => s.html).map(s => s.key); assert.deepEqual(left, ['presentation'])
+    await call('trashItem', id, true); await call('trashItem', note, true)
   })
   await step('learn a topic with PubMed and keep it', async () => {
     await p.locator('.rail').getByRole('button', { name: 'Learn' }).click(); await shot('40-learn')

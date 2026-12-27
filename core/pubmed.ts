@@ -31,7 +31,10 @@ const FILTER: Record<Kind, string> = {
   guideline: ' AND (guideline[pt] OR practice guideline[pt] OR consensus development conference[pt] OR consensus statement[ti] OR guideline*[ti])',
   trial: ' AND randomized controlled trial[pt]', any: '',
 }
-const LEADING = ['N Engl J Med', 'JAMA', 'Lancet', 'BMJ', 'Ann Intern Med', 'JAMA Intern Med', 'Am Fam Physician', 'Cleve Clin J Med', 'Mayo Clin Proc', 'Am J Med', 'Med Clin North Am', 'NEJM Evid', 'JAMA Netw Open', 'Circulation', 'J Am Coll Cardiol', 'Eur Heart J', 'JAMA Cardiol', 'Chest', 'Am J Respir Crit Care Med', 'Lancet Respir Med', 'Thorax', 'Crit Care Med', 'Intensive Care Med', 'Gastroenterology', 'Am J Gastroenterol', 'Gut', 'Hepatology', 'J Hepatol', 'Clin Gastroenterol Hepatol', 'Lancet Gastroenterol Hepatol', 'Am J Kidney Dis', 'J Am Soc Nephrol', 'Clin J Am Soc Nephrol', 'Kidney Int', 'Diabetes Care', 'J Clin Endocrinol Metab', 'Lancet Diabetes Endocrinol', 'Thyroid', 'Blood', 'Blood Adv', 'J Thromb Haemost', 'Lancet Haematol', 'J Clin Oncol', 'Clin Infect Dis', 'Lancet Infect Dis', 'Arthritis Rheumatol', 'Ann Rheum Dis', 'Lancet Rheumatol', 'Neurology', 'Stroke', 'JAMA Neurol', 'Lancet Neurol', 'JAMA Dermatol', 'J Am Acad Dermatol', 'Obstet Gynecol', 'JAMA Psychiatry', 'Am J Psychiatry', 'J Hosp Med', 'J Gen Intern Med']
+export const TOP = ['N Engl J Med', 'JAMA', 'Lancet']
+const LEADING = ['BMJ', 'Ann Intern Med', 'JAMA Intern Med', 'Am Fam Physician', 'Cleve Clin J Med', 'Mayo Clin Proc', 'Am J Med', 'Med Clin North Am', 'NEJM Evid', 'JAMA Netw Open', 'Circulation', 'J Am Coll Cardiol', 'Eur Heart J', 'JAMA Cardiol', 'Chest', 'Am J Respir Crit Care Med', 'Lancet Respir Med', 'Thorax', 'Crit Care Med', 'Intensive Care Med', 'Gastroenterology', 'Am J Gastroenterol', 'Gut', 'Hepatology', 'J Hepatol', 'Clin Gastroenterol Hepatol', 'Lancet Gastroenterol Hepatol', 'Am J Kidney Dis', 'J Am Soc Nephrol', 'Clin J Am Soc Nephrol', 'Kidney Int', 'Diabetes Care', 'J Clin Endocrinol Metab', 'Lancet Diabetes Endocrinol', 'Thyroid', 'Blood', 'Blood Adv', 'J Thromb Haemost', 'Lancet Haematol', 'J Clin Oncol', 'Clin Infect Dis', 'Lancet Infect Dis', 'Arthritis Rheumatol', 'Ann Rheum Dis', 'Lancet Rheumatol', 'Neurology', 'Stroke', 'JAMA Neurol', 'Lancet Neurol', 'JAMA Dermatol', 'J Am Acad Dermatol', 'Obstet Gynecol', 'JAMA Psychiatry', 'Am J Psychiatry', 'J Hosp Med', 'J Gen Intern Med']
+const among = (l: string[]) => `(${l.map(j => `"${j}"[jour]`).join(' OR ')})`
+const FIRST = among(TOP), NEXT = among(LEADING)
 export class PubMed {
   private known = new Map<string, Paper>()
   private last = 0
@@ -52,24 +55,30 @@ export class PubMed {
       throw e
     }
   }
-  async search(query: string, kind: Kind = 'best', max = 10, signal?: AbortSignal): Promise<Paper[]> {
+  async browse(query: string, kind: Kind, max: number): Promise<Paper[]> {
+    const top = await this.search(query, kind, max, undefined, FIRST), seen = new Set(top.map(p => p.pmid))
+    return top.length >= max ? top : [...top, ...(await this.search(query, kind, max)).filter(p => !seen.has(p.pmid))].slice(0, max)
+  }
+  async search(query: string, kind: Kind = 'best', max = 10, signal?: AbortSignal, from = ''): Promise<Paper[]> {
     const q = query.replace(/[[\]"]/g, ' ').trim()
     if (!q) return []
-    const term = `(${q})${FILTER[kind]} AND hasabstract AND english[la] NOT retracted publication[pt]${kind === 'any' ? '' : ' AND ("last 12 years"[dp])'}`
+    const term = `(${q})${FILTER[kind]} AND hasabstract AND english[la] NOT retracted publication[pt]${kind === 'any' ? '' : ' AND ("last 12 years"[dp])'}${from && ` AND ${from}`}`
     return this.find(term, max, signal)
   }
-  async recommend(topic: string, max: number, signal?: AbortSignal): Promise<Paper[]> {
+  async recommend(topic: string, max: number, skip: (p: Paper) => boolean = () => false, signal?: AbortSignal): Promise<Paper[]> {
     const words = topic.replace(/[^\p{L}\p{N} -]+/gu, ' ').split(/[\s-]+/).filter(w => w.length > 1 && !/^(and|or|not|the|of|in|on|with|for|to|a|an)$/i.test(w)).slice(0, 5)
     if (!words.length) return []
-    const term = `(${words.map(w => `${w}[ti]`).join(' AND ')})${FILTER.best} AND hasabstract AND english[la] AND "last 5 years"[dp] NOT retracted publication[pt] NOT ((child*[ti] OR pediatric*[ti] OR paediatric*[ti] OR infant*[ti] OR neonat*[ti]) NOT adult*[ti]) NOT ((child[mh] OR infant[mh]) NOT adult[mh])`
-    const first = await this.find(`${term} AND (${LEADING.map(j => `"${j}"[ta]`).join(' OR ')})`, max, signal)
-    if (first.length >= 2) return first
-    const seen = new Set(first.map(p => p.pmid))
-    return [...first, ...(await this.find(term, max, signal)).filter(p => !seen.has(p.pmid))]
+    const named = `(${words.map(w => `${w}[ti]`).join(' AND ')})`, indexed = `(${words.join(' ')}[majr])`
+    const keep = ` AND hasabstract AND english[la] NOT retracted publication[pt] NOT ((child*[ti] OR pediatric*[ti] OR paediatric*[ti] OR infant*[ti] OR neonat*[ti]) NOT adult*[ti]) NOT ((child[mh] OR infant[mh]) NOT adult[mh])`
+    for (const [about, from, years] of [[named, FIRST, 5], [indexed, FIRST, 5], [named, FIRST, 12], [indexed, FIRST, 12], [named, NEXT, 5], [named, '', 5]] as const) {
+      const fresh = (await this.find(`${about}${FILTER.best}${from && ` AND ${from}`} AND "last ${years} years"[dp]${keep}`, max, signal, about === indexed ? words.map(w => w.toLowerCase()) : [])).filter(p => !skip(p))
+      if (fresh.length) return fresh
+    }
+    return []
   }
-  private async find(term: string, max: number, signal?: AbortSignal): Promise<Paper[]> {
-    const found = JSON.parse(await this.get('esearch', { db: 'pubmed', retmode: 'json', sort: 'relevance', retmax: String(max), term }, signal)).esearchresult?.idlist as string[] | undefined
-    if (!found?.length) return []
+  private async find(term: string, max: number, signal?: AbortSignal, must: string[] = []): Promise<Paper[]> {
+    const r = JSON.parse(await this.get('esearch', { db: 'pubmed', retmode: 'json', sort: 'relevance', retmax: String(max), term }, signal)).esearchresult as { idlist?: string[]; errorlist?: { phrasesnotfound?: string[] } } | undefined, found = r?.idlist
+    if (!found?.length || r?.errorlist?.phrasesnotfound?.some(w => must.includes(w.toLowerCase()))) return []
     const papers = parsePapers(await this.get('efetch', { db: 'pubmed', retmode: 'xml', id: found.join(',') }, signal))
     for (const p of papers) this.known.set(p.pmid, p)
     return papers.sort((a, b) => found.indexOf(a.pmid) - found.indexOf(b.pmid))

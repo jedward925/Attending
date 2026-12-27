@@ -1,15 +1,16 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, BookOpenCheck, FileText, Pin, PinOff, Plus, Sparkles, Trash2, Wand2, Play } from 'lucide-react'
 import { kindOf } from '../core/taxonomy.ts'
 import { strip } from '../core/util.ts'
-import type { Item, Source } from '../core/types.ts'
-import { api, attempt, go, refresh, toast, useData } from './api.ts'
-import { KindIcon, plural, Specialty, Systems, Tags } from './ui.tsx'
+import type { Item, ItemPatch, Source } from '../core/types.ts'
+import { ai, api, attempt, go, refresh, toast, useData } from './api.ts'
+import { Confirm, KindIcon, plural, Specialty, Systems, Tags } from './ui.tsx'
 import { RichText } from './editor.tsx'
 import { TreeEditor } from './tree.tsx'
 import { PdfView, readPdf } from './pdf.tsx'
 import type { Settings } from '../core/core.ts'
-import { DraftDialog, drafting } from './ai.tsx'
+import { DraftDialog, drafting, useAi } from './ai.tsx'
+import { ANSWERS, filling, fillingAll, Matches, Peek, startFill } from './beside.tsx'
 import type { NoteDraft } from './noteform.tsx'
 import { ReviewState, SavePdf } from './review.tsx'
 import { swapTag } from './reading.tsx'
@@ -28,7 +29,10 @@ export async function addPdf(itemId: number, f: File) {
 
 const SOURCE: [keyof Source, string][] = [['authors', 'Authors'], ['journal', 'Journal'], ['year', 'Year'], ['doi', 'DOI'], ['pmid', 'PubMed ID'], ['url', 'Web address']]
 
-export function ItemPage({ id, onCard, settings, change }: { id: number; onCard: (d: NoteDraft) => void; settings: Settings; change: (s: Partial<Settings>) => void }) {
+type Patch = Omit<ItemPatch, 'id' | 'sections'>
+const lay = (it: Item, { parts, ...p }: Patch): Item => ({ ...it, ...p, sections: parts ? it.sections.map(s => s.key in parts ? { ...s, html: parts[s.key] } : s) : it.sections })
+
+export function ItemPage({ id, q, onCard, settings, change }: { id: number; q: URLSearchParams; onCard: (d: NoteDraft) => void; settings: Settings; change: (s: Partial<Settings>) => void }) {
   const [draft, setDraft] = useState<{ text?: string } | null>(null)
   const busy = drafting.use()
   const [loaded, reload, error] = useData(() => api.item(id), [id])
@@ -36,17 +40,24 @@ export function ItemPage({ id, onCard, settings, change }: { id: number; onCard:
   const [state, setState] = useState<'saved' | 'saving' | 'failed'>('saved')
   const [fileId, setFileId] = useState(0), [branch, setBranch] = useState(false)
   const [cards] = useData(() => api.browse(`item:${id}`), [id])
-  const patch = useRef<Partial<Item>>({}), timer = useRef(0), input = useRef<HTMLInputElement>(null)
-  useEffect(() => { if (loaded) setIt(x => x?.id === id ? { ...loaded, ...patch.current } : loaded) }, [loaded])
+  const [near] = useData(() => api.near(id), [id]), model = useAi(), fills = filling.use(), all = fillingAll.use()
+  const [peek, setPeek] = useState(0), [shown, setShown] = useState(false), [sure, setSure] = useState(false)
+  const patch = useRef<Patch>({}), timer = useRef(0), input = useRef<HTMLInputElement>(null)
+  useEffect(() => { if (loaded) setIt(x => x?.id === id ? lay(loaded, patch.current) : loaded) }, [loaded])
   const flush = async () => {
     clearTimeout(timer.current)
     const p = patch.current
     if (!Object.keys(p).length) return
     patch.current = {}
-    try { await api.saveItem({ id, ...p }); setState('saved') } catch (e) { patch.current = { ...p, ...patch.current }; setState('failed') }
+    try { await api.saveItem({ id, ...p }); setState('saved') } catch (e) { patch.current = { ...p, ...patch.current, ...(p.parts ? { parts: { ...p.parts, ...patch.current.parts } } : {}) }; setState('failed') }
   }
   useEffect(() => { const f = flush; pending.add(f); const b = () => { f() }; addEventListener('beforeunload', b); addEventListener('blur', b); return () => { pending.delete(f); removeEventListener('beforeunload', b); removeEventListener('blur', b); f().then(refresh) } }, [id])
-  const edit = (p: Partial<Item>) => { patch.current = { ...patch.current, ...p }; setIt(x => x && { ...x, ...p }); setState('saving'); clearTimeout(timer.current); timer.current = window.setTimeout(flush, 500) }
+  const edit = (p: Patch) => { patch.current = { ...patch.current, ...p, ...(p.parts ? { parts: { ...patch.current.parts, ...p.parts } } : {}) }; setIt(x => x && lay(x, p)); setState('saving'); clearTimeout(timer.current); timer.current = window.setTimeout(flush, 500) }
+  const free = model?.ready && model.provider === 'local'
+  useEffect(() => { if (loaded?.waiting && free && !loaded.trashed && !filling.get().tried.includes(id) && !fillingAll.get().job) startFill(id) }, [loaded, free, all.job])
+  const line = q.get('line') ?? '', fill = loaded?.fills.find(f => f.key === line.slice(0, line.lastIndexOf('.')))?.lines[+line.slice(line.lastIndexOf('.') + 1)]
+  const spot = useMemo(() => fill ? { page: fill.page, quote: fill.quote } : null, [q, fill?.quote])
+  useEffect(() => { if (spot) setPeek(0) }, [spot])
   if (error) return <div className="page-body"><p className="empty">{error}</p></div>
   if (!it || !loaded || it.id !== id) return null
   const file = loaded.files.find(f => f.id === fileId) ?? loaded.files[0]
@@ -55,12 +66,20 @@ export function ItemPage({ id, onCard, settings, change }: { id: number; onCard:
   const auto = async () => { const r = await api.suggest([it.topic, ...it.sections.map(s => strip(s.html))].join(' '), it.title); if (!r.systems.length && !r.specialty) return toast('There is not enough text to suggest from yet.'); edit({ systems: r.systems.length ? r.systems : it.systems, specialty: r.specialty || it.specialty }) }
   const trash = async () => { await flush(); await attempt(api.trashItem(id, true)); refresh(); go('library'); toast('Moved to trash', { label: 'Undo', run: async () => { await attempt(api.trashItem(id, false)); refresh(); go('item/' + id) } }) }
   const attach = async (f?: File) => { if (!f) return; const r = await addPdf(id, f); if (r && !it.title && r.title) edit({ title: r.title }); reload() }
+  const reading = it.kind === 'case' || it.kind === 'article', busyFill = fills.jobs[id], auto1 = loaded.fills.filter(f => f.state === 'filled'), found = near ?? []
+  const covered = (key: string) => it.kind === 'case' && it.tags.includes('to-read') && !shown && ANSWERS.includes(key) && auto1.some(f => f.key === key)
+  const refill = async () => { await flush(); await attempt(api.clearFill(id, true)); startFill(id) }
+  const wipe = async () => { await flush(); await attempt(api.clearFill(id, false)); refresh() }
+  const askFill = () => free ? refill() : setSure(true)
+  const s0 = loaded.source, cited = [s0.authors && s0.authors.split(', ')[0] + (s0.authors.includes(',') ? ' and others' : ''), s0.journal, s0.year].filter(Boolean).join(', ')
+  const side = !!peek || (!file && it.kind !== 'review' && found.length > 0)
+  const source = file ? 'the PDF' : 'the paper'
   return (
-    <div className={'item' + (file ? ' with-pdf' : '')}>
+    <div className={'item' + (file ? ' with-pdf' : peek ? ' with-peek' : side ? ' with-side' : '')}>
       <div className="entry" onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault() }} onDrop={e => { const f = [...e.dataTransfer.files].find(x => x.type === 'application/pdf'); if (f) { e.preventDefault(); attach(f) } }}>
         <div className="row apart toprow">
-          <button className="plain" onClick={() => history.length > 1 ? history.back() : go('library')}><ArrowLeft size={16} />Back</button>
-          <div className="row"><span className={'quiet small ' + state} aria-live="polite">{state === 'saved' ? 'Saved' : state === 'saving' ? 'Saving…' : 'Not saved. Will retry when you type.'}</span>
+          <button className="plain" onClick={() => history.length > 1 ? history.back() : go('library')}><ArrowLeft size={16} />Back</button><span className={'quiet small grow ' + state} aria-live="polite">{state === 'saved' ? 'Saved' : state === 'saving' ? 'Saving…' : 'Not saved. Will retry when you type.'}</span>
+          <div className="row">
             {(it.kind === 'article' || it.kind === 'case') && (it.tags.includes('read') ? null : <button onClick={() => edit({ tags: swapTag(it.tags, 'to-read', 'read') })}><BookOpenCheck size={15} />Mark as read</button>)}{it.kind === 'review' && <SavePdf title={it.title} flush={flush} />}
             <button onMouseDown={e => e.preventDefault()} onClick={make} title="Select text first to start from it"><Plus size={15} />Make card</button>
             <button disabled={!!busy.job} onMouseDown={e => e.preventDefault()} onClick={async () => { const s = getSelection(), t = s?.toString().trim() ?? ''; await flush(); setDraft({ text: t.length > 60 && s?.anchorNode?.parentElement?.closest('.entry') ? t : undefined }) }} title="The model writes cards for you to approve"><Sparkles size={15} />{busy.job ? 'Drafting…' : 'Draft cards'}</button>
@@ -73,10 +92,16 @@ export function ItemPage({ id, onCard, settings, change }: { id: number; onCard:
         <textarea className="title" rows={1} aria-label="Title" placeholder={it.kind === 'schema' ? 'Name the problem' : it.kind === 'script' ? 'Name the disease' : 'Title'} autoFocus={!it.title} value={it.title} onChange={e => edit({ title: e.target.value.replace(/\n/g, ' ') })} />
         <div className="meta"><Systems value={it.systems} onChange={systems => edit({ systems })} /><Specialty value={it.specialty} onChange={specialty => edit({ specialty })} />
           <button className="chip" onClick={auto} title="Fill in organ system and specialty from the text"><Wand2 size={13} />Suggest</button><Tags value={it.tags} onChange={tags => edit({ tags })} /></div>
-        {(it.kind === 'article' || (it.kind === 'case' && Object.keys(it.source).some(k => k !== 'notion'))) && <div className="source">{SOURCE.map(([k, n]) => <label key={k}>{n}<input value={it.source[k] ?? ''} onChange={e => edit({ source: { ...it.source, [k]: e.target.value } })} /></label>)}</div>}
-        {it.kind === 'case' && <p className="notice small">Leave out names, dates, record numbers and anything else that could identify a patient.</p>}
+        {(it.kind === 'article' || (it.kind === 'case' && Object.keys(it.source).some(k => k !== 'notion'))) && <details className="cite" open={!cited}><summary>{cited || 'Where it was published'}</summary><div className="source">{SOURCE.map(([k, n]) => <label key={k}>{n}<input value={it.source[k] ?? ''} onChange={e => edit({ source: { ...it.source, [k]: e.target.value } })} /></label>)}</div></details>}
+        {it.kind === 'case' && !file && <p className="notice small">Leave out names, dates, record numbers and anything else that could identify a patient.</p>}
+        {reading && busyFill && <div className="notice row"><progress value={busyFill.done} max={busyFill.of} aria-label="Filling in the sections" /><span className="grow">{busyFill.done && busyFill.done === busyFill.of - 1 ? 'Checking each line against the paper' : 'Reading the paper and filling in the sections'}</span><button onClick={() => ai.cancel(busyFill.job)}>Stop</button></div>}
+        {reading && !busyFill && loaded.waiting && model?.ready && <div className="notice row wrap"><span className="grow">{all.job ? 'This one is in line to be filled in.' : 'The empty sections can be filled in from the paper.'}</span>{!all.job && <button onClick={() => free ? startFill(id) : setSure(true)}><Sparkles size={15} />Fill in</button>}</div>}
+        {reading && !busyFill && auto1.length > 0 && <div className="notice row wrap"><span className="grow">Written by the model from {source}. Click {auto1.some(f => f.lines.some(l => l.page)) ? 'a page number' : '“source”'} to see the sentence behind a line.</span><div className="row"><button onClick={wipe}>Clear</button><button disabled={!model?.ready} onClick={askFill}>Fill in again</button></div></div>}
+        {reading && !busyFill && !auto1.length && !loaded.waiting && loaded.fills.some(f => f.state === 'none') && model?.ready && <div className="notice row wrap"><span className="grow">Some sections are empty.</span><button onClick={askFill}><Sparkles size={15} />Fill in from {source}</button></div>}
+        {fill && !file && <blockquote className="quote">{fill.quote}</blockquote>}
+        {reading && file && found.length > 0 && <div className="mine"><h3>Your notes on this</h3><div className="chips">{found.map(m => <button key={m.id} className={'chip' + (peek === m.id ? ' on' : '')} aria-pressed={peek === m.id} title={m.linked ? m.why : `Both mention ${m.why}`} onClick={() => setPeek(p => p === m.id ? 0 : m.id)}><KindIcon kind={m.kind} size={14} />{m.title}</button>)}</div></div>}
         {it.kind === 'schema' && (it.tree.length || branch || !it.sections.some(s => s.html) ? <TreeEditor tree={it.tree} onChange={tree => edit({ tree })} /> : <div className="treebtn"><button onClick={() => setBranch(true)}><Plus size={15} />Add a branching diagram</button></div>)}
-        {it.sections.map((s, i) => <section key={id + s.key} className="part">{it.sections.length > 1 && <h2>{s.label}</h2>}<RichText html={s.html} label={s.label} placeholder={it.sections.length > 1 ? '' : 'Start writing'} onChange={html => { const now = (patch.current.sections ?? it.sections).map((x, k) => k === i ? { ...x, html } : x); edit({ sections: now }) }} /></section>)}
+        {it.sections.map(s => covered(s.key) ? s.key === it.sections.find(x => covered(x.key))!.key && <div className="cover" key="cover"><p>The differential, diagnosis and teaching points are filled in. They stay hidden while this case is on your reading list.</p><button onClick={() => setShown(true)}>Show them</button></div> : <section key={id + s.key} className="part">{it.sections.length > 1 && <h2>{s.label}{auto1.some(f => f.key === s.key) && <small>From {source}</small>}</h2>}<RichText html={s.html} label={s.label} placeholder={it.sections.length > 1 ? '' : 'Start writing'} onChange={html => edit({ parts: { [s.key]: html } })} /></section>)}
         <footer className="related">
           <div><h3>Files</h3>{loaded.files.map(f => <div className="row" key={f.id}><button className="plain" onClick={() => setFileId(f.id)}><FileText size={15} />{f.name}</button><button className="icon" aria-label={`Remove ${f.name}`} onClick={async () => { await attempt(api.removeFile(f.id)); reload() }}><Trash2 size={14} /></button></div>)}
             <button onClick={() => input.current?.click()}><Plus size={15} />Add PDF</button><input ref={input} type="file" accept="application/pdf" hidden onChange={e => { attach(e.target.files?.[0]); e.target.value = '' }} /></div>
@@ -85,7 +110,9 @@ export function ItemPage({ id, onCard, settings, change }: { id: number; onCard:
           <div><h3>Linked from</h3>{loaded.backlinks.map(b => <button className="plain clip" key={b.id} onClick={() => go('item/' + b.id)}><KindIcon kind={b.kind} size={15} />{b.title || 'Untitled'}</button>)}{!loaded.backlinks.length && <p className="quiet">No other entry links here.</p>}</div>
         </footer>
       </div>
-      {file && <PdfView key={file.id} file={file} onQuote={(text, page) => onCard({ ...defaults, type: 'cloze', fields: { text: `<p>${text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`, extra: '' }, quote: `${file.name}, page ${page}` })} onDraft={text => setDraft({ text })} />}
+      {file && <div className="pane"><PdfView key={file.id} file={file} spot={spot} onQuote={(text, page) => onCard({ ...defaults, type: 'cloze', fields: { text: `<p>${text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`, extra: '' }, quote: `${file.name}, page ${page}` })} onDraft={text => setDraft({ text })} />{peek > 0 && <Peek id={peek} onClose={() => setPeek(0)} />}</div>}
+      {!file && side && <aside className="beside" aria-label="Related entries">{peek ? <Peek id={peek} onClose={() => setPeek(0)} /> : reading ? <Matches title="Your notes on this" list={found} onPick={setPeek} /> : <><Matches title="Related cases" list={found.filter(m => m.kind === 'case')} onPick={setPeek} /><Matches title="Related articles" list={found.filter(m => m.kind === 'article')} onPick={setPeek} /></>}</aside>}
+      {sure && <Confirm title="Fill this in with your connected service?" body="The text of this paper will be sent to the service you connected, and it may charge you for it. The free model does this on your Mac at no cost." action="Send and fill in" onClose={() => setSure(false)} onYes={refill} />}
       {draft && <DraftDialog itemId={id} title={it.title} text={draft.text} settings={settings} change={change} onClose={() => setDraft(null)} />}
     </div>
   )

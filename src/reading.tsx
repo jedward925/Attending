@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Check, FileText, RotateCcw, Search, Square, X } from 'lucide-react'
 import type { Suggestion } from '../core/ai/tasks.ts'
+import { TOP } from '../core/pubmed.ts'
 import type { ItemSummary } from '../core/types.ts'
 import { systemName } from '../core/taxonomy.ts'
 import { ai, api, attempt, go, refresh, toast, useData } from './api.ts'
@@ -30,7 +31,7 @@ export function ReadingPage() {
     <div className="page-body"><div className="row apart head"><h1>Recommended reading</h1><Seg label="Show" value={tab} onChange={setTab} options={[['new', 'Suggested'], ['to-read', `To read${of('to-read').length ? ` (${of('to-read').length})` : ''}`], ['read', 'Read']]} /></div>
       {tab === 'new' ? <>
         <div className="row wrap">{f.job ? <><button onClick={() => ai.cancel(f.job)}><Square size={13} />Stop</button><progress value={f.done} max={f.of} aria-label="Finding articles" /><span className="quiet">Searching topic {Math.min(f.done + 1, f.of)} of {f.of}</span></> : <button className="primary" onClick={find}><Search size={15} />{list.length ? 'Find more articles' : 'Find articles'}</button>}</div>
-        <p className="quiet small">Searches PubMed for recent guidelines, reviews and trials, leading journals first. Only the names of topics are sent, never your notes. Each search covers the next few topics.</p>
+        <p className="quiet small">Looks for guidelines, reviews and trials in NEJM, JAMA and The Lancet, and in other journals only when those three have nothing new on a topic. Only the names of topics are sent, never your notes. Each search covers the next few topics.</p>
         <Group title="Topics in your notes" list={list.filter(x => x.known)} />
         <Group title="Topics you have not studied yet" list={list.filter(x => !x.known)} />
       </> : <div className="list">{mine.map(i => <div className="entry-row" key={i.id}><button onClick={() => go('item/' + i.id)}><KindIcon kind={i.kind} size={19} /><span><b>{i.title || 'Untitled'}</b><small>{i.systems.map(systemName).join(', ')}{i.files > 0 && <> <FileText size={12} aria-label="Has PDF" /></>}</small></span></button>{tab === 'to-read' ? <button className="mark" onClick={() => move(i, 'to-read', 'read')}><Check size={15} />Mark as read</button> : <button className="mark" onClick={() => move(i, 'read', 'to-read')}><RotateCcw size={14} />Read again</button>}</div>)}
@@ -47,6 +48,6 @@ function Group({ title, list }: { title: string; list: Suggestion[] }) {
   const topics = [...new Set(list.map(x => x.topic))]
   return (
     <section className="reading"><h2>{title}</h2>{topics.map(t => { const l = list.filter(x => x.topic === t); return (
-      <div key={t}><h3>{t}{l[0].system && <small>{systemName(l[0].system)}</small>}</h3><div className="papers">{l.map(x => <PaperRow key={x.paper.pmid} p={x.paper}><button className="primary" disabled={!!busy} onClick={() => save(x)}>{busy === x.paper.pmid ? 'Saving…' : 'Save to read'}</button><button onClick={() => drop(x)}><X size={14} />Not interested</button></PaperRow>)}</div></div>) })}</section>
+      <div key={t}><h3>{t}{l[0].system && <small>{systemName(l[0].system)}</small>}{!TOP.includes(l[0].paper.journal) && <small>Nothing new in NEJM, JAMA or The Lancet</small>}</h3><div className="papers">{l.map(x => <PaperRow key={x.paper.pmid} p={x.paper}><button className="primary" disabled={!!busy} onClick={() => save(x)}>{busy === x.paper.pmid ? 'Saving…' : 'Save to read'}</button><button onClick={() => drop(x)}><X size={14} />Not interested</button></PaperRow>)}</div></div>) })}</section>
   )
 }

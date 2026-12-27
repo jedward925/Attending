@@ -65,8 +65,9 @@ export function PaperSearch({ onClose }: { onClose: () => void }) {
   const run = async (k = kind) => { if (!t.trim()) return; setBusy('search'); const r = await attempt(ai.papers(t, k)); if (r) setList(r); setBusy('') }
   const add = async (p: Paper) => { setBusy(p.pmid); const r = await attempt(ai.addPaper(p.pmid)); setBusy(''); if (!r) return; setAdded(a => ({ ...a, [p.pmid]: r.id })); refresh(); toast(r.existed ? 'Already in your library' : r.full ? 'Saved with its full text, ready to read offline' : 'Saved with its abstract. The full text is not free to download.') }
   return (
-    <Dialog wide title="Find articles on PubMed" onClose={onClose}>
+    <Dialog wide title="Find articles" onClose={onClose}>
       <form className="row" onSubmit={e => { e.preventDefault(); run() }}><input data-focus type="search" className="grow" aria-label="Search PubMed" placeholder="For example: SGLT2 inhibitors acute heart failure" value={t} onChange={e => setT(e.target.value)} /><select aria-label="Type of article" value={kind} onChange={e => { const k = e.target.value as Kind; setKind(k); run(k) }}>{KINDS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select><button className="primary" disabled={!!busy || !t.trim()}><Search size={15} />{busy === 'search' ? 'Searching…' : 'Search'}</button></form>
+      {!list && <p className="quiet small">Results from NEJM, JAMA and The Lancet come first, then other journals on PubMed.</p>}
       {list && !list.length && <p className="quiet">Nothing matched. Try fewer words, or choose Everything.</p>}
       <div className="papers">{list?.map(p => <PaperRow key={p.pmid} p={p}>{added[p.pmid] ? <button onClick={() => { onClose(); go('item/' + added[p.pmid]) }}>Open in library</button> : <button className="primary" disabled={!!busy} onClick={() => add(p)}><Plus size={15} />{busy === p.pmid ? 'Saving…' : 'Add to library'}</button>}</PaperRow>)}</div>
     </Dialog>

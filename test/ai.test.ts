@@ -3,11 +3,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { Core } from '../core/core.ts'
-import { chunk, linesOf, proof, quoted, Tasks } from '../core/ai/tasks.ts'
+import { linesOf, Tasks } from '../core/ai/tasks.ts'
+import { chunk, proof, quoted } from '../core/ai/text.ts'
 import { LocalModel } from '../core/ai/local.ts'
 import { checkBase, listModels, parseJson, parseList, remote, runaway, type Request } from '../core/ai/providers.ts'
 import { parseFull, parsePapers, PubMed } from '../core/pubmed.ts'
-import { ANSWER, FULL, PAPERS, start } from '../scripts/fake-model.ts'
+import { ANSWER, CASE, FULL, PAPERS, start } from '../scripts/fake-model.ts'
+import { body, sentences } from '../core/paper.ts'
+import { check } from '../core/ai/fill.ts'
 import { answerParts } from '../core/ai/answer.ts'
 
 let dir: string, core: Core, fake: Awaited<ReturnType<typeof start>>, tasks: Tasks
@@ -190,4 +193,56 @@ test('reading suggestions cover known and new topics, are never repeated, and ne
   expect(core.library.get(saved.id).tags).toEqual(['to-read'])
   expect(tasks.reading()).toEqual([])
   expect((await tasks.findReading(signal, () => {})).found).toBe(0)
+})
+
+const stamp = (d: number) => ` The New England Journal of Medicine is produced by NEJM Group, a division of the Massachusetts Medical Society. Downloaded from nejm.org by A Reader on March ${d}, 2026. `
+test('page furniture and download stamps are removed, and sentences keep their page', () => {
+  const text = CASE.map((p, i) => `n engl j med 1;${i} nejm.org March 5, 2026 ${100 + i} Case Records of the Hospital ${p}${stamp(3)}`).join('\n')
+  const pages = body(text), all = sentences(pages)
+  expect(pages.map(p => p.text).join(' ')).not.toMatch(/A Reader|Downloaded|nejm\.org/)
+  expect(all.find(s => s.text.includes('82,000'))!.page).toBe(2)
+  expect(sentences([{ page: 1, text: 'He was well.' }, { page: 2, text: 'These must be weighed against ' + 'Low compliance High compliance '.repeat(30) + 'pressure. She went home.' }]).map(s => [s.n, s.text])).toEqual([[1, 'He was well.'], [2, 'She went home.']])
+  expect(sentences([{ page: 1, text: 'The patient had a' }, { page: 2, text: 'fever for days. He was well.' }]).map(s => [s.page, s.text])).toEqual([[1, 'The patient had a fever for days.'], [2, 'He was well.']])
+  expect(body('One. Two.\nThree.\nFour. References 1. Smith A. Paper. 2. Jones').at(-1)!.text).toBe('Four.')
+})
+test('a line is refused when a number, a denial or its wording is not in the source', () => {
+  const src = [{ n: 1, page: 1, text: 'Death occurred in 14 of 1,200 patients at twelve months, and bleeding was rare.' }]
+  expect(check('Death occurred in 14 of 1200 patients at 12 months.', src)).toBe('')
+  expect(check('Death occurred in 15 of 1200 patients.', src)).toMatch(/number 15/)
+  expect(check('Death never occurred in patients.', src)).toBe('negation')
+  expect(check('Stroke prevention improved survival overall.', src)).toMatch(/wording/)
+})
+const pdfCase = (tags: string[] = [], sections?: { key: string; label: string; html: string }[]) => { const id = core.library.create('case', { title: 'Case 1-2026: A man with knee pain', tags, ...(sections ? { sections } : {}) }); core.library.setFileText(core.library.addFile(id, 'case.pdf', 'x.pdf'), CASE.join('\n'), 3); return id }
+test('a case is filled in from its PDF, wrong lines are left out, and nothing written is touched', async () => {
+  const id = pdfCase([], [{ key: 'notes', label: 'Notes', html: '<p>My own words</p>' }, { key: 'differential', label: 'Differential', html: '<p>My differential</p>' }])
+  expect(core.library.waiting()).toEqual([id])
+  const was = core.library.get(id).modified, r = await tasks.fill(id, 'e4b', signal, () => {}), it = core.library.get(id), html = (k: string) => it.sections.find(s => s.key === k)?.html ?? ''
+  expect(r.dropped.map(d => d.text)).toEqual(['He also had chest pain for 9 days.', 'Gout was the final diagnosis.'])
+  expect(html('notes')).toBe('<p>My own words</p>'); expect(html('differential')).toBe('<p>My differential</p>')
+  expect(html('exam-and-data')).toContain(`<a href="#/item/${id}?page=2&amp;line=exam-and-data.0">p. 2</a>`)
+  expect(it.sections.map(s => s.key)).toEqual(['notes', 'presentation', 'exam-and-data', 'problem-representation', 'differential', 'diagnosis-and-course'])
+  expect(it.fills.find(f => f.key === 'exam-and-data')!.lines[0].quote).toContain('82,000')
+  expect([it.modified, core.library.waiting(), it.backlinks]).toEqual([was, [], []])
+  expect(tasks.passages('synovial fluid count', 6, id).every(p => p.where !== 'Exam and data')).toBe(true)
+  core.library.save({ id, parts: { presentation: '<p>Edited by me</p>' } })
+  core.library.clearFill(id, true)
+  const now = core.library.get(id)
+  expect(now.sections.filter(s => s.html).map(s => s.key)).toEqual(['notes', 'presentation', 'differential'])
+  expect(core.library.gaps(now).map(s => s.key)).toEqual(['exam-and-data', 'problem-representation', 'diagnosis-and-course', 'teaching-points'])
+})
+test('filled sections start unticked in a review page', async () => {
+  const id = pdfCase(); await tasks.fill(id, 'e4b', signal, () => {})
+  const l = core.api.gather({ topic: 'septic arthritis' })
+  expect(l.length).toBeGreaterThan(0); expect(l.every(p => p.filled && !p.on)).toBe(true)
+})
+test('notes and cases about the same thing find each other', () => {
+  const id = pdfCase(), note = core.library.create('note', { title: 'Septic arthritis', sections: [{ key: 'notes', label: 'Notes', html: '<p>Synovial fluid white cells above 50,000 suggest septic arthritis. Drainage and antibiotics.</p>' }] })
+  for (const t of ['Asthma', 'Migraine', 'Hypothyroidism', 'Psoriasis', 'Glaucoma', 'Celiac disease', 'Osteoporosis', 'Hepatitis']) core.library.create('note', { title: t, sections: [{ key: 'notes', label: 'Notes', html: `<p>${t} is treated in the clinic.</p>` }] })
+  expect(core.api.near(note).map(m => m.id)).toEqual([id]); expect(core.api.near(id).map(m => m.id)).toEqual([note])
+})
+test('reading comes from NEJM, JAMA and The Lancet, then from other journals', async () => {
+  const pub = new PubMed(fake.url), terms = () => fake.sent().filter(s => s.includes('esearch')).map(s => s.replace(/\+/g, ' '))
+  expect((await pub.recommend('Heart failure', 8)).length).toBe(2); expect(terms()).toHaveLength(1); expect(terms()[0]).toMatch(/"N Engl J Med"\[jour\] OR "JAMA"\[jour\] OR "Lancet"\[jour\]\)/)
+  expect((await pub.recommend('rare thing', 8)).length).toBe(2); expect(terms()).toHaveLength(6); expect(terms()[5]).not.toMatch(/Engl/)
+  expect(await pub.recommend('Heart failure', 8, () => true)).toEqual([]); expect(terms()).toHaveLength(12)
 })

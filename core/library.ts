@@ -1,9 +1,13 @@
 import type { Db } from './db.ts'
-import type { FileRow, Item, ItemKind, ItemSummary, TreeNode } from './types.ts'
+import type { FileRow, Fill, FillLine, Item, ItemKind, ItemPatch, ItemSummary, Section, TreeNode } from './types.ts'
 import { kindOf } from './taxonomy.ts'
 import { strip, tagList, tagText } from './util.ts'
 
 const treeText = (t: TreeNode[]): string => t.map(n => n.text + ' ' + treeText(n.children)).join(' ')
+const READ = (k: ItemKind) => k === 'case' || k === 'article'
+const blank = (html: string) => !strip(html) && !/<(img|table)/.test(html)
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+export const lineHtml = (item: number, key: string, lines: FillLine[]) => lines.length ? `<ul>${lines.map((l, i) => `<li><p>${esc(l.text)} <a href="#/item/${item}?page=${l.page}&amp;line=${key}.${i}">${l.page ? `p. ${l.page}` : 'source'}</a></p></li>`).join('')}</ul>` : ''
 
 export class Library {
   constructor(private db: Db, private now: () => number = Date.now) {}
@@ -21,21 +25,74 @@ export class Library {
       return id
     })
   }
-  get(id: number): Item & { files: FileRow[]; backlinks: { id: number; title: string; kind: ItemKind }[]; cards: number } {
+  get(id: number): Item & { files: FileRow[]; backlinks: { id: number; title: string; kind: ItemKind }[]; cards: number; fills: Fill[]; waiting: boolean } {
     const r = this.db.get('select * from items where id=?', id)
     if (!r) throw new Error('That entry no longer exists.')
+    const it = this.row(r)
     return {
-      ...this.row(r), files: this.db.all(`select id, item_id, name, stored, pages, text<>'' has_text from files where item_id=?`, id),
+      ...it, fills: this.fills(it), waiting: this.gaps(it).length > 0, files: this.db.all(`select id, item_id, name, stored, pages, text<>'' has_text from files where item_id=?`, id),
       backlinks: this.db.all('select i.id, i.title, i.kind from links l join items i on i.id=l.from_id where l.to_id=? and i.trashed=0 order by i.title', id),
       cards: this.db.get(`select count(*) k from notes where item_id=? and status='active'`, id)!.k,
     }
   }
-  save(i: Pick<Item, 'id'> & Partial<Item>) {
+  private fills(it: Item): Fill[] {
+    return this.db.all('select * from fills where item_id=?', it.id).map(f => { const now = it.sections.find(s => s.key === f.key)?.html ?? ''; return { key: f.key, lines: JSON.parse(f.lines), model: f.model, made: f.made, state: !f.html || blank(now) ? 'none' : strip(now) === strip(f.html) ? 'filled' : 'edited' } })
+  }
+  filled(id: number): Set<string> { return new Set(this.fills(this.row(this.db.get('select * from items where id=?', id))).filter(f => f.state === 'filled').map(f => f.key)) }
+  gaps(it: Item): Section[] {
+    if (!READ(it.kind) || it.trashed) return []
+    const source = this.db.get('select 1 x from files where item_id=? and length(text)>400', it.id) || it.sections.some(s => (s.key === 'abstract' || s.key === 'fulltext') && !blank(s.html)) || it.source.pmid
+    if (!source) return []
+    const done = new Set(this.db.all('select key from fills where item_id=?', it.id).map(r => r.key))
+    return kindOf(it.kind).sections().filter(t => !done.has(t.key) && blank(it.sections.find(s => s.key === t.key)?.html ?? ''))
+  }
+  waiting(): number[] { return this.db.all(`select * from items where trashed=0 and kind in ('case', 'article') order by modified desc`).map(r => this.row(r)).filter(i => this.gaps(i).length).map(i => i.id) }
+  fill(id: number, found: { key: string; lines: FillLine[] }[], model: string): number {
+    return this.db.tx(() => {
+      const r = this.db.get('select * from items where id=?', id)
+      if (!r) throw new Error('That entry no longer exists.')
+      const it = this.row(r), open = this.gaps(it).filter(g => found.some(f => f.key === g.key)), base = kindOf(it.kind).sections()
+      let n = 0
+      for (const g of open) {
+        const { lines } = found.find(f => f.key === g.key)!, html = lineHtml(id, g.key, lines)
+        this.db.insert('fills', { item_id: id, key: g.key, html, lines: JSON.stringify(lines), model, made: this.now() })
+        n += lines.length
+        if (!html) continue
+        const at = it.sections.findIndex(s => s.key === g.key)
+        if (at >= 0) it.sections[at] = { ...it.sections[at], html }
+        else {
+          const order = base.map(s => s.key), after = it.sections.reduce((k, s, i) => { const p = order.indexOf(s.key); return p >= 0 && p < order.indexOf(g.key) ? i : k }, -1)
+          const first = it.sections.findIndex(s => order.includes(s.key))
+          it.sections.splice(after >= 0 ? after + 1 : first >= 0 ? first : it.sections.filter(s => s.key === 'notes').length, 0, { ...g, html })
+        }
+      }
+      this.db.run('update items set sections=? where id=?', JSON.stringify(it.sections), id)
+      this.index(id)
+      return n
+    })
+  }
+  clearFill(id: number, again: boolean) {
+    this.db.tx(() => {
+      const it = this.row(this.db.get('select * from items where id=?', id)), mine = this.fills(it)
+      const drop = new Set(mine.filter(f => f.state === 'filled').map(f => f.key))
+      if (drop.size) this.db.run('update items set sections=? where id=?', JSON.stringify(it.sections.map(s => drop.has(s.key) ? { ...s, html: '' } : s)), id)
+      if (again) this.db.run(`delete from fills where item_id=? and key in (select value from json_each(?))`, id, JSON.stringify(mine.filter(f => f.state !== 'edited').map(f => f.key)))
+      this.index(id)
+    })
+  }
+  retype(id: number, kind: ItemKind) {
+    const it = this.row(this.db.get('select * from items where id=?', id))
+    if (it.kind === kind || it.sections.some(s => !blank(s.html))) return
+    this.db.run('update items set kind=?, sections=? where id=?', kind, JSON.stringify(kindOf(kind).sections()), id)
+    this.index(id)
+  }
+  save(i: ItemPatch) {
     this.db.tx(() => {
       const old = this.db.get('select * from items where id=?', i.id)
       if (!old) throw new Error('That entry no longer exists.')
+      const sections = i.sections ?? (i.parts ? (JSON.parse(old.sections) as Section[]).map(s => s.key in i.parts! ? { ...s, html: i.parts![s.key] } : s) : null)
       this.db.run('update items set title=?, specialty=?, topic=?, tags=?, sections=?, tree=?, source=?, pinned=?, modified=? where id=?', i.title ?? old.title, i.specialty ?? old.specialty, i.topic ?? old.topic, i.tags ? tagText(i.tags) : old.tags,
-        i.sections ? JSON.stringify(i.sections) : old.sections, i.tree ? JSON.stringify(i.tree) : old.tree, i.source ? JSON.stringify(i.source) : old.source, i.pinned === undefined ? old.pinned : +i.pinned, this.now(), i.id)
+        sections ? JSON.stringify(sections) : old.sections, i.tree ? JSON.stringify(i.tree) : old.tree, i.source ? JSON.stringify(i.source) : old.source, i.pinned === undefined ? old.pinned : +i.pinned, this.now(), i.id)
       if (i.systems) {
         this.db.run('delete from item_systems where item_id=?', i.id)
         for (const s of new Set(i.systems)) this.db.run('insert into item_systems(item_id, system) values(?,?)', i.id, s)
@@ -47,7 +104,7 @@ export class Library {
   destroy(id: number): string[] {
     return this.db.tx(() => {
       const stored = this.db.all('select stored s from files where item_id=?', id).map(r => r.s)
-      for (const q of ['delete from files where item_id=?', 'delete from item_systems where item_id=?', 'delete from links where from_id=?', 'delete from links where to_id=?', 'delete from portions where review_id=?', 'update notes set item_id=null where item_id=?', 'delete from items where id=?']) this.db.run(q, id)
+      for (const q of ['delete from files where item_id=?', 'delete from item_systems where item_id=?', 'delete from links where from_id=?', 'delete from links where to_id=?', 'delete from portions where review_id=?', 'delete from fills where item_id=?', 'update notes set item_id=null where item_id=?', 'delete from items where id=?']) this.db.run(q, id)
       this.index(id)
       return stored
     })

@@ -6,9 +6,11 @@ A free Mac app for learning medicine. Your notes, diagnostic schemas, illness sc
 
 - **Library.** Notes, branching diagnostic schemas, illness scripts, articles with their PDFs, and cases. Entries are sorted by organ system and by specialty, link to each other, and can be compared side by side.
 - **Cards.** Fill in the blank, question and answer, both directions, and image labels. Scheduling uses FSRS, the same algorithm as Anki. You can copy decks from Anki with their review history. Your Anki collection is only read, never changed.
+- **Filled-in cases and articles.** The model reads the PDF of a case or article and fills in its empty sections. Every line links to its page and highlights the sentence behind it. Lines whose numbers or wording are not in the paper are left out, and your own writing is never changed.
+- **Related entries.** A case or article shows your notes on the same subject, and a note shows related cases and articles beside it.
 - **Drafted cards.** The model reads an entry, a PDF or a selected passage and proposes cards. Each one has to quote a sentence from the source. Nothing is studied until you approve it.
 - **Review synthesis.** Pick a topic or an organ system and the app gathers the matching portions of your notes, sorted by theme. Choose which to keep and they become one review page. Your words are copied exactly, each portion links to its note, and the page offers to update when a note changes. Review pages can be saved as PDFs.
-- **Recommended reading.** Recent guidelines, reviews and trials from PubMed for the topics in your notes, and for common internal medicine topics you have not studied yet. Only topic names are sent.
+- **Recommended reading.** Recent guidelines, reviews and trials from NEJM, JAMA and The Lancet, and from other journals only when those three have nothing new, for the topics in your notes, and for common internal medicine topics you have not studied yet. Only topic names are sent.
 - **Learn.** A lesson on any topic, written from your library and current PubMed abstracts, with numbered sources. It also suggests lessons on what you are forgetting.
 - **Second brain.** A web of everything you have saved, built automatically from your links, organ systems, and the ideas entries and cards share. Each organ system also has a page that pulls together what you know, with a source for each line.
 - **PubMed.** Search for articles and save them. When the full text is free, it is saved for reading offline.
@@ -41,7 +43,7 @@ Then move `release/mac-arm64/Attending.app` to your Applications folder.
 
 ## Your data
 
-The library is in `~/Library/Application Support/Attending/Library`. A backup is saved every day, the last 30 are kept, and you can copy each one to a second folder. The app sends nothing anywhere unless you download a model, search PubMed or look for reading, use OpenEvidence, or connect an outside service.
+The library is in `~/Library/Application Support/Attending/Library`. A backup is saved every day, the last 30 are kept, and you can copy each one to a second folder. The app sends nothing anywhere unless you download a model, search PubMed, look for reading, fill in an article saved without its PDF, use OpenEvidence, or connect an outside service.
 
 Do not enter anything that identifies a patient.
 

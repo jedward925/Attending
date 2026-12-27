@@ -53,7 +53,7 @@ function App() {
         <nav aria-label="Main">{NAV.map(([id, n, I]) => <button key={id} aria-current={here === id ? 'page' : undefined} onClick={() => go(id)}><I size={18} strokeWidth={1.75} />{n}</button>)}</nav>
         <button className="bottom" aria-current={here === 'settings' ? 'page' : undefined} onClick={() => go('settings')}><Gear size={18} strokeWidth={1.75} />Settings</button></aside>
       <div className="view" key={page === 'item' ? path : page}>
-        {page === 'library' ? <LibraryPage q={q} {...grouping} onNew={p => setEntry(p ?? {})} /> : page === 'item' ? <ItemPage id={+arg} onCard={edit} settings={settings} change={change} /> : page === 'compare' ? <ComparePage ids={(q.get('ids') ?? '').split(',').map(Number).filter(Boolean)} />
+        {page === 'library' ? <LibraryPage q={q} {...grouping} onNew={p => setEntry(p ?? {})} /> : page === 'item' ? <ItemPage id={+arg} q={q} onCard={edit} settings={settings} change={change} /> : page === 'compare' ? <ComparePage ids={(q.get('ids') ?? '').split(',').map(Number).filter(Boolean)} />
           : page === 'cards' ? <DecksPage onNewCard={() => setDraft({})} /> : page === 'study' ? <StudyPage q={q} onCard={edit} editing={!!draft} /> : page === 'browse' ? <BrowsePage q0={q.get('q') ?? ''} onCard={edit} />
             : page === 'ask' ? <AskPage settings={settings} change={change} onCard={edit} /> : page === 'learn' ? <LearnPage settings={settings} change={change} onCard={edit} /> : page === 'brain' ? <BrainPage system={arg ?? ''} settings={settings} change={change} onCard={edit} />
             : page === 'review' ? <ReviewPage q={q} /> : page === 'reading' ? <ReadingPage /> : page === 'drafts' ? <DraftsPage onCard={edit} />

@@ -12,6 +12,9 @@ export interface Item {
   sections: Section[]; tree: TreeNode[]; source: Source; created: number; modified: number; pinned: boolean; trashed: boolean
 }
 export interface ItemSummary extends Omit<Item, 'sections' | 'tree' | 'source'> { source: Source; cards: number; files: number; excerpt: string }
+export interface FillLine { text: string; quote: string; page: number }
+export interface Fill { key: string; lines: FillLine[]; model: string; made: number; state: 'filled' | 'edited' | 'none' }
+export type ItemPatch = Pick<Item, 'id'> & Partial<Item> & { parts?: Record<string, string> }
 export interface FileRow { id: number; item_id: number; name: string; stored: string; pages: number; has_text: number }
 
 export interface DeckOptions {

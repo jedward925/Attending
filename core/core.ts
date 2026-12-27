@@ -10,9 +10,10 @@ import { ankiDecks, ankiImport, ankiProfiles } from './anki.ts'
 import { stats } from './stats.ts'
 import { suggest } from './taxonomy.ts'
 import { graph } from './graph.ts'
+import { Near } from './near.ts'
 import type { LocalId, ProviderId } from './ai/providers.ts'
 import type { Level } from './ai/topics.ts'
-import type { DeckOptions, Item, ItemKind, Rating, Scope } from './types.ts'
+import type { DeckOptions, Item, ItemKind, ItemPatch, Rating, Scope } from './types.ts'
 
 export interface Settings { provider: ProviderId; localModel: LocalId; models: Partial<Record<ProviderId, string>>; baseUrl: string; level: Level; theme: 'system' | 'light' | 'dark'; group: 'system' | 'specialty'; textSize: number; mirror: string; confirmDelete: boolean }
 const SETTINGS: Settings = { provider: 'local', localModel: 'e4b', models: { anthropic: 'claude-opus-5-6' }, baseUrl: '', level: 2, theme: 'system', group: 'system', textSize: 18, mirror: '', confirmDelete: true }
@@ -20,13 +21,13 @@ const IMAGES: Record<string, string> = { 'image/png': '.png', 'image/jpeg': '.jp
 const KEEP = 30
 
 export class Core {
-  db: Db; cards: Cards; library: Library; reviews: Reviews
+  db: Db; cards: Cards; library: Library; reviews: Reviews; near: Near
   readonly media: string; readonly files: string; readonly backups: string
   constructor(public dir: string, private now: () => number = Date.now) {
     this.media = join(dir, 'media'); this.files = join(dir, 'files'); this.backups = join(dir, 'backups')
     for (const d of [dir, this.media, this.files, this.backups]) mkdirSync(d, { recursive: true, mode: 0o700 })
     this.db = new Db(join(dir, 'attending.db'))
-    this.cards = new Cards(this.db, now); this.library = new Library(this.db, now); this.reviews = new Reviews(this.db, this.library)
+    this.cards = new Cards(this.db, now); this.library = new Library(this.db, now); this.reviews = new Reviews(this.db, this.library); this.near = new Near(this.db)
   }
 
   settings(): Settings { return { ...SETTINGS, ...Object.fromEntries(this.db.all('select * from settings').filter(r => r.key in SETTINGS).map(r => [r.key, JSON.parse(r.value)])) } }
@@ -63,7 +64,7 @@ export class Core {
     const path = join(this.dir, 'attending.db')
     for (const s of ['-wal', '-shm']) rmSync(path + s, { force: true })
     copyFileSync(src, path + '.new'); renameSync(path + '.new', path)
-    this.db = new Db(path); this.cards = new Cards(this.db, this.now); this.library = new Library(this.db, this.now); this.reviews = new Reviews(this.db, this.library)
+    this.db = new Db(path); this.cards = new Cards(this.db, this.now); this.library = new Library(this.db, this.now); this.reviews = new Reviews(this.db, this.library); this.near = new Near(this.db)
   }
 
   saveImage(data: Uint8Array, mime: string): string {
@@ -99,8 +100,12 @@ export class Core {
     items: (f: Parameters<Library['list']>[0]) => this.library.list(f),
     item: (id: number) => this.library.get(id),
     createItem: (kind: ItemKind, preset?: Partial<Item>) => this.library.create(kind, preset),
-    saveItem: (i: Pick<Item, 'id'> & Partial<Item>) => this.library.save(i),
+    saveItem: (i: ItemPatch) => this.library.save(i),
     trashItem: (id: number, on: boolean) => this.library.trash(id, on),
+    near: (id: number) => this.near.to(id),
+    waiting: () => this.library.waiting(),
+    clearFill: (id: number, again: boolean) => this.library.clearFill(id, again),
+    retype: (id: number, kind: ItemKind) => this.library.retype(id, kind),
     destroyItem: (id: number) => this.sweep(this.library.destroy(id)),
     emptyTrash: () => this.sweep(this.library.list({ trashed: true }).flatMap(i => this.library.destroy(i.id))),
     attach: (itemId: number, name: string, data: Uint8Array) => this.attach(itemId, name, data),

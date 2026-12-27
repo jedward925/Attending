@@ -3,6 +3,7 @@ export const requests: { url: string; auth?: string; body: string }[] = []
 const paper = (id: string, title: string, type: string, extra = '') => `<PubmedArticle><MedlineCitation><PMID Version="1">${id}</PMID><Article><Journal><JournalIssue><PubDate><Year>2025</Year><Month>Mar</Month></PubDate></JournalIssue><Title>Journal of Samples</Title><ISOAbbreviation>J Samp</ISOAbbreviation></Journal><ArticleTitle>${title}</ArticleTitle><Abstract><AbstractText Label="BACKGROUND">Congestion &amp; diuretics in <i>acute</i> heart failure&#x2009;(HF).</AbstractText><AbstractText Label="RESULTS">Higher doses gave more relief when p &lt; 0.05.</AbstractText></Abstract><AuthorList><Author><LastName>Doe</LastName><Initials>J</Initials></Author><Author><LastName>Roe</LastName><Initials>R</Initials></Author></AuthorList><PublicationTypeList><PublicationType UI="D1">${type}</PublicationType></PublicationTypeList></Article></MedlineCitation><PubmedData><ArticleIdList><ArticleId IdType="pubmed">${id}</ArticleId>${extra}</ArticleIdList><ReferenceList><Reference><ArticleIdList><ArticleId IdType="pmc">PMC999</ArticleId></ArticleIdList></Reference></ReferenceList></PubmedData></PubmedArticle>`
 export const PAPERS = `<?xml version="1.0"?><PubmedArticleSet>${paper('222', 'High-dose diuretics in heart failure.', 'Randomized Controlled Trial', '<ArticleId IdType="doi">10.1/abc</ArticleId><ArticleId IdType="pmc">PMC123</ArticleId>')}${paper('111', 'Guideline for heart failure.', 'Practice Guideline')}${paper('333', 'Withdrawn trial.', 'Retracted Publication')}</PubmedArticleSet>`
 export const FULL = '<article><front><p>skip</p></front><body><sec><title>Methods</title><p>We gave diuretics <xref ref-type="bibr" rid="b1">1</xref> to adults.</p><table-wrap id="t"><p>cell</p></table-wrap></sec><sec><title>Results</title><p>Relief &lt;b&gt;improved&lt;/b&gt;.</p></sec></body></article>'
+export const CASE = ['Case Records of the Sample Hospital. Case 1-2026. Presentation of Case. A 60-year-old man had fever and a painful swollen knee for three days. He had a history of diabetes and lived with his wife. The knee was warm and could not be moved without pain.', 'The synovial fluid white-cell count was 82,000 per cubic millimeter. Differential Diagnosis. Gout was considered, but no crystals were seen on microscopy of the fluid.', 'The final diagnosis was septic arthritis. The infection resolved after drainage and four weeks of antibiotics.']
 export const ANSWER = `## Bottom line
 
 Loop diuretics relieve congestion in acute heart failure. [1]
@@ -25,6 +26,19 @@ const reply = (b: any) => {
     { type: 'cloze', front: 'In acute heart failure, congestion is relieved by {{c1::loop diuretics}}.', back: 'They act on the thick ascending limb.', quote: 'Loop diuretics relieve congestion in acute heart failure.' },
     { type: 'question', front: 'Which two labs are checked daily during diuresis?', back: 'Potassium and creatinine', quote: 'Check potassium and creatinine every day.' },
     { type: 'question', front: 'What is the dose of furosemide?', back: '40 mg', quote: 'Give furosemide 40 mg intravenously twice a day.' }] })
+  if (/You summarise a published/.test(sys)) {
+    const n = (t: string) => +(user.match(new RegExp(`\\[(\\d+)\\] [^\\n]*${t}`))?.[1] ?? 0), line = (text: string, ...from: number[]) => ({ text, from })
+    const say: Record<string, { text: string; from: number[] }[]> = {
+      'presentation': [line('A 60-year-old man had three days of fever and a painful swollen knee.', n('60-year-old')), line('He also had chest pain for 9 days.', n('60-year-old'))],
+      'exam-and-data': [line('The synovial fluid white-cell count was 82,000 per cubic millimeter.', n('82,000'))],
+      'problem-representation': [line('A 60-year-old man with fever and a swollen knee for three days.', n('60-year-old'))],
+      'differential': [line('Gout was considered, but no crystals were seen.', n('no crystals'))],
+      'diagnosis-and-course': [line('The final diagnosis was septic arthritis.', n('final diagnosis')), line('Gout was the final diagnosis.', n('final diagnosis'))],
+      'teaching-points': [],
+    }
+    return [...sys.matchAll(/^"([a-z-]+)" \(/gm)].map(m => `## ${m[1]}\n${(say[m[1]] ?? []).map(l => `- ${l.text} [${l.from.join(', ')}]`).join('\n')}`).join('\n\n')
+  }
+  if (/You check a summary against/.test(sys)) return [...user.matchAll(/^Line (\d+): (.*)$/gm)].map(m => `Line ${m[1]}: ${/^Gout was the final/.test(m[2]) ? 'wrong, the source says septic arthritis' : 'ok'}`).join('\n')
   if (/file new facts into the right place/.test(sys)) return JSON.stringify({ additions: [{ passage: 2, page: 1, heading: 1 }, { passage: 1, page: 1, heading: 1 }, { passage: 90, page: 1, heading: 1 }] })
   if (/find disagreements/.test(sys)) { const n = +(user.match(/Passage (\d): Add acetazolamide/)?.[1] ?? 0); return JSON.stringify({ checks: [{ passage: 1, passage_says: 'x', note_says: 'nothing', conflict: true }, { passage: n, passage_says: '500 mg', note_says: '250 mg', conflict: true }] }) }
   if (/PubMed search/.test(sys)) return JSON.stringify({ query: 'heart failure diuretics' })
@@ -38,7 +52,7 @@ export const start = () => new Promise<{ url: string; sent: () => string[]; stop
     let body = ''
     req.on('data', c => { body += c }).on('end', () => {
       if (req.url!.startsWith('/v1/oe')) { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(SITE) }
-      if (req.url!.endsWith('/esearch.fcgi')) { requests.push({ url: req.url!, body }); return res.end(JSON.stringify({ esearchresult: { idlist: /nothing/.test(body) ? [] : ['111', '222'] } })) }
+      if (req.url!.endsWith('/esearch.fcgi')) { requests.push({ url: req.url!, body }); return res.end(JSON.stringify({ esearchresult: { idlist: /nothing/.test(body) || (/rare/.test(body) && /Engl/.test(body)) ? [] : ['111', '222'] } })) }
       if (req.url!.endsWith('/efetch.fcgi')) { requests.push({ url: req.url!, body }); return res.end(body.includes('db=pmc') ? FULL : PAPERS) }
       requests.push({ url: req.url!, auth: req.headers.authorization, body })
       if (req.headers.authorization !== 'Bearer good-key') { res.writeHead(401, { 'content-type': 'application/json' }); return res.end('{"error":{"message":"bad key"}}') }

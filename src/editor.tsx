@@ -43,7 +43,7 @@ export function RichText({ html, onChange, placeholder, label, cloze, autoFocus,
       attributes: { 'aria-label': label, role: 'textbox', 'aria-multiline': 'true', class: 'html' },
       handlePaste: (_, e) => { const f = images(e.clipboardData?.files); if (f.length && ed) { insertImages(ed, f); return true } return false },
       handleDrop: (_, e) => { const f = images((e as DragEvent).dataTransfer?.files); if (f.length && ed) { e.preventDefault(); insertImages(ed, f); return true } return false },
-      handleClick: (_, __, e) => { const a = (e.target as HTMLElement).closest('a'); const h = a?.getAttribute('href'); if (!h) return false; if (h.startsWith('#/')) { location.hash = h; return true } if (e.metaKey) { window.open(h); return true } return false },
+      handleClick: (_, __, e) => { const a = (e.target as HTMLElement).closest('a'); const h = a?.getAttribute('href'); if (!h) return false; if (h.startsWith('#/')) { if (h.split('?')[0] !== location.hash.split('?')[0]) location.hash = h; else if (h !== location.hash) location.replace(h); else dispatchEvent(new HashChangeEvent('hashchange')); return true } if (e.metaKey) { window.open(h); return true } return false },
     },
     onUpdate: ({ editor }) => { const v = editor.isEmpty ? '' : editor.getHTML(); last.current = v; change.current(v) },
   })
