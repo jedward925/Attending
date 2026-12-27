@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { Core } from '../core/core.ts'
 import { chunk, proof, quoted, Tasks } from '../core/ai/tasks.ts'
+import { LocalModel } from '../core/ai/local.ts'
 import { checkBase, listModels, parseJson, parseList, remote, runaway, type Request } from '../core/ai/providers.ts'
 import { parseFull, parsePapers, PubMed } from '../core/pubmed.ts'
 import { FULL, PAPERS, start } from '../scripts/fake-model.ts'
@@ -67,6 +68,7 @@ test('practice questions are checked, scored and turned into drafts when missed'
   const q = await tasks.question({ system: 'cardiovascular', level: 3, avoid: [] }, signal, () => {})
   expect(q.options[q.correct].text).toBe('Intravenous loop diuretic')
   expect(q.options.length).toBe(5)
+  expect(q.point).toBe('Congested and well perfused means diuretic first.')
   expect(seen[0].system).toContain('Senior resident')
   expect(tasks.record(q, q.correct).drafted).toBe(false)
   const miss = tasks.record(q, (q.correct + 1) % 5)
@@ -92,9 +94,30 @@ test('a model stuck in a loop is noticed', () => {
   expect(runaway('{"stem":"' + Array.from({ length: 90 }, (_, i) => `finding ${i * 7919}`).join(' '), 5000)).toBe(false)
   expect(runaway('{"stem":"' + Array.from({ length: 90 }, (_, i) => `finding ${i * 7919}`).join(' '), 900)).toBe(true)
 })
+test('the free model starts over when a reply gets stuck in a loop', async () => {
+  const ai = join(dir, 'ai')
+  mkdirSync(join(ai, 'runtime'), { recursive: true }); mkdirSync(join(ai, 'models/manifests/registry.ollama.ai/library/medgemma2/e4b'), { recursive: true })
+  writeFileSync(join(ai, 'runtime/ollama'), `#!${process.execPath}
+let n = 0
+require('node:http').createServer((q, s) => {
+  if (q.url !== '/api/chat') return s.end('{}')
+  if (n++) return s.end(JSON.stringify({ message: { content: '{"ok":true}' }, done: true, done_reason: 'stop' }))
+  const t = setInterval(() => s.write(JSON.stringify({ message: { content: 'and then '.repeat(30) } }) + '\\n'), 5)
+  s.on('close', () => clearInterval(t))
+}).listen(+process.env.OLLAMA_HOST.split(':')[1], '127.0.0.1')
+`, { mode: 0o755 })
+  const local = new LocalModel(ai)
+  try { expect(await local.complete('e4b', { system: '', prompt: '', maxTokens: 50, schema: {}, signal })).toBe('{"ok":true}') } finally { local.stop() }
+})
 test('a question with two defensible answers is rejected', async () => {
   const two = new Tasks(() => core, async r => { const t = await remote('custom', 'good-key', fake.url, 'fake-large', r); return /checking an exam/.test(r.system) ? JSON.stringify({ ...JSON.parse(t), defensible: ['A', 'B'] }) : t }, new PubMed(fake.url))
   await expect(two.question({ level: 2, avoid: [] }, signal, () => {})).rejects.toThrow(/none was shown/)
+})
+test('a question whose explanation contradicts the case or states a false fact is rejected', async () => {
+  for (const flaw of [{ findings: [{ text_says: 'warm and wet', case_says: 'warm and dry', clash: true }], errors: [] }, { findings: [], errors: [{ statement: 'x', truth: 'y' }] }]) {
+    const t = new Tasks(() => core, async r => /proofreading/.test(r.system) ? JSON.stringify(flaw) : remote('custom', 'good-key', fake.url, 'fake-large', r), new PubMed(fake.url))
+    await expect(t.question({ level: 2, avoid: [] }, signal, () => {})).rejects.toThrow(/none was shown/)
+  }
 })
 test('outside services: bad keys, unsafe addresses and stops are explained', async () => {
   expect(await listModels('custom', 'good-key', fake.url)).toEqual(['fake-large', 'fake-small'])

@@ -1,6 +1,6 @@
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { totalmem } from 'node:os'
 import { join } from 'node:path'
@@ -34,11 +34,15 @@ export class LocalModel {
     if (existsSync(this.bin)) return
     const tmp = join(this.dir, 'runtime.part'), tgz = join(this.dir, 'runtime.tgz')
     rmSync(tmp, { recursive: true, force: true })
-    const res = await fetch(RUNTIME.url, { signal })
-    if (!res.ok || !res.body) throw new Error('The model service could not be downloaded. Try again later.')
-    const hash = createHash('sha256'), out = createWriteStream(tgz)
-    let n = 0
-    for await (const c of res.body) { hash.update(c); n += c.length; tick(n, RUNTIME.bytes); if (!out.write(c)) await new Promise(r => out.once('drain', r)) }
+    let n = existsSync(tgz) ? statSync(tgz).size : 0
+    if (n >= RUNTIME.bytes) n = 0
+    const res = await fetch(RUNTIME.url, { signal, headers: n ? { range: `bytes=${n}-` } : {} })
+    if (!res.ok || !res.body) { rmSync(tgz, { force: true }); throw new Error('The model service could not be downloaded. Try again later.') }
+    if (res.status !== 206) n = 0
+    const hash = createHash('sha256')
+    if (n) hash.update(readFileSync(tgz))
+    const out = createWriteStream(tgz, { flags: n ? 'a' : 'w' })
+    try { for await (const c of res.body) { hash.update(c); n += c.length; tick(n, RUNTIME.bytes); if (!out.write(c)) await new Promise(r => out.once('drain', r)) } } catch (e) { await new Promise<void>(ok => out.end(() => ok())); throw e }
     await new Promise<void>((ok, no) => out.end((e?: Error | null) => e ? no(e) : ok()))
     if (hash.digest('hex') !== RUNTIME.sha256) { rmSync(tgz, { force: true }); throw new Error('The download did not match its expected fingerprint, so it was discarded.') }
     mkdirSync(tmp)
@@ -147,6 +151,7 @@ export class LocalModel {
       }
     } catch (e) {
       if (r.signal.aborted) throw new Error('Stopped.')
+      if (cut.signal.aborted) return null
       throw e instanceof TypeError && /fetch|terminated|network/i.test(e.message) ? new Error('The free model stopped unexpectedly. This Mac may be low on memory. Close other apps, or switch to the light model in Settings.') : e
     }
     if (end === 'length' && r.schema && !r.partial) return null

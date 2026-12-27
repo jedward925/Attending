@@ -286,6 +286,7 @@ Difficulty: ${LEVELS[o.level - 1].guide}`,
 - Give every fact the answer depends on in the stem. If a dose depends on a home dose or a weight, state it, and make every option a specific value.
 - When the accepted answer is a range, only one option may fall inside it.
 - Options must exclude each other. No option may be contained in, overlap with, or restate another.
+- The explanations may only describe this patient in ways the stem supports. Check that the examination in the stem fits the diagnosis.
 - Never refer to options by letter. Every fact must be standard, widely accepted medicine. If you are unsure of a number or dose, leave it out.
 - explanation: two to four sentences of reasoning. teaching_point: one sentence to remember.
 - card: the teaching point as one sentence with its single key term wrapped as {{c1::term}}.
@@ -304,8 +305,15 @@ Difficulty: ${lv.guide}`,
           schema: { type: 'object', additionalProperties: false, required: ['reasoning', 'defensible', 'answer'], properties: { reasoning: str, defensible: { type: 'array', maxItems: 5, items: { type: 'string', enum: letters } }, answer: { type: 'string', enum: [...letters, 'none'] } } }, maxTokens: 1100, signal,
         }))
         if (v.answer !== letters[correct] || (v.defensible ?? []).some(l => l !== letters[correct])) throw new Error('A second look at the question disagreed with its answer.')
+        onStage('Checking the explanation')
+        const p = parseJson<{ findings?: { clash: boolean }[]; errors?: unknown[] }>(await this.complete({
+          system: 'You are an experienced internal medicine attending proofreading the teaching text of an exam question against its case. In findings, take each exam finding, vital sign, result, dose or timing that the teaching text states about this patient, at most five. Give the exact words of the teaching text, then the exact words of the case about the same thing, then clash: true only when both cannot be true of the same patient, such as warm and wet against warm and dry. In errors, quote each statement of medical fact that is clearly false by current guidelines, and say what is true. Do not list matters of style, emphasis or missing detail. Leave errors empty when nothing is false.',
+          prompt: `Case:\n${q.stem}\n\nQuestion:\n${q.question}\n\nTeaching text:\n${options.map(x => `${x.text}: ${x.why}`).join('\n')}\nExplanation: ${q.explanation ?? ''}\nTeaching point: ${q.teaching_point ?? ''}`,
+          schema: { type: 'object', additionalProperties: false, required: ['findings', 'errors'], properties: { findings: { type: 'array', maxItems: 5, items: { type: 'object', additionalProperties: false, required: ['text_says', 'case_says', 'clash'], properties: { text_says: str, case_says: str, clash: { type: 'boolean' } } } }, errors: { type: 'array', maxItems: 4, items: { type: 'object', additionalProperties: false, required: ['statement', 'truth'], properties: { statement: str, truth: str } } } } }, maxTokens: 1100, signal,
+        }))
+        if ((p.findings ?? []).some(f => f.clash === true) || p.errors?.length) throw new Error('A second look at the explanation found a mistake.')
         const tag = suggest([q.stem, q.explanation].join(' '), topic)
-        return { topic, stem: q.stem.trim(), ask: q.question.trim(), options: options.map(({ text, why }) => ({ text, why })), correct, explanation: q.explanation ?? '', point: q.teaching_point ?? '', card: clozeNumbers(q.card ?? '').length ? q.card : '', systems: o.system ? [o.system] : tag.systems, specialty: o.specialty ?? tag.specialty, level: o.level, sources, checked: true, itemId }
+        return { topic, stem: q.stem.trim(), ask: q.question.trim(), options: options.map(({ text, why }) => ({ text, why })), correct, explanation: q.explanation ?? '', point: renderCloze(q.teaching_point ?? '', 0, false), card: clozeNumbers(q.card ?? '').length ? q.card : '', systems: o.system ? [o.system] : tag.systems, specialty: o.specialty ?? tag.specialty, level: o.level, sources, checked: true, itemId }
       } catch (e) {
         last = e as Error
         if (signal.aborted || !/incomplete|second look|could not read|lost its way/.test(last.message)) throw last
