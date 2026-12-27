@@ -7,7 +7,7 @@ export type Rating = 1 | 2 | 3 | 4
 
 export interface Section { key: string; label: string; html: string }
 export interface TreeNode { id: string; text: string; children: TreeNode[] }
-export interface Source { study?: Study | ''; authors?: string; journal?: string; year?: string; doi?: string; pmid?: string; url?: string; notion?: string; clip?: string }
+export interface Source { study?: Study | ''; authors?: string; journal?: string; year?: string; doi?: string; pmid?: string; url?: string; notion?: string; clip?: string; abs?: string }
 
 export interface Item {
   id: number; kind: ItemKind; title: string; specialty: string; systems: string[]; topic: string; tags: string[]

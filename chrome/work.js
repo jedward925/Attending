@@ -20,7 +20,7 @@ async function save(tab, url) {
   if (!pdf && (!known || isPdf)) return isPdf ? { state: 'Not saved', more: big ? 'This PDF is too large to send from Chrome. Download it, then drag it into the library.' : 'Chrome could not read this PDF. Download it, then drag it into the library.' } : { state: 'This does not look like an article', more: 'Open the page of the article itself, then click again.' }
   let r
   try { r = await tell({ type: 'clip', ...meta, pdf }) } catch (e) { return /not found|forbidden/i.test(e.message) ? SETUP : { state: 'Not saved', more: 'Attending did not answer. Try again.' } }
-  const title = r.title || meta.title || undefined, miss = big ? 'Its PDF is too large to send from Chrome.' : 'The PDF could not be reached. If you can open it, click again on the PDF page to add it.'
+  const title = r.title || meta.title || undefined, miss = big ? 'Its PDF is too large to send from Chrome.' : 'The site did not hand over the PDF. If you can open it, click again on the PDF page to add it.'
   if (r.status === 'saved') return { state: 'Saved to read', title, more: pdf ? 'With its PDF.' : `With its details${meta.abstract ? ' and abstract' : ''} only. ${miss}` }
   if (r.status === 'added') return { state: 'PDF added', title, more: 'You already had this article, so its PDF was added to it.' }
   if (r.status === 'have') return { state: 'Already in your library', title, more: '' }

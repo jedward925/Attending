@@ -58,7 +58,7 @@ export function inboxOf(core: () => Core, inbox: string, tell: (r: Clipped) => v
     for (const f of readdirSync(inbox).filter(f => /^[\da-f-]{36}\.json$/.test(f)).sort((a, b) => statSync(join(inbox, a)).mtimeMs - statSync(join(inbox, b)).mtimeMs)) {
       const at = join(inbox, f.slice(0, -5))
       try {
-        const m = JSON.parse(readFileSync(at + '.json', 'utf8')), r = clip(core(), m as Clip, m.pdf ? readFileSync(at + '.pdf') : undefined)
+        const { pdf, ...m } = JSON.parse(readFileSync(at + '.json', 'utf8')), r = clip(core(), m as Clip, pdf ? readFileSync(at + '.pdf') : undefined)
         put(at + '.done', JSON.stringify({ status: r.status, title: r.title }))
         rmSync(at + '.json', { force: true }); rmSync(at + '.pdf', { force: true })
         tell(r)
@@ -70,8 +70,8 @@ export function inboxOf(core: () => Core, inbox: string, tell: (r: Clipped) => v
     }
   }
   take()
-  const w = watch(inbox, (_, f) => { if (!f || f.endsWith('.json')) take() })
-  return () => { w.close(); sweep(); rmSync(join(inbox, 'open'), { force: true }) }
+  const w = watch(inbox, (_, f) => { if (!f || f.endsWith('.json')) take() }), t = setInterval(take, 1500)
+  return () => { w.close(); clearInterval(t); sweep(); rmSync(join(inbox, 'open'), { force: true }) }
 }
 
 export function chromeSetup(o: { files: string; home: string; inbox: string; program: string; chrome?: string }) {

@@ -9,6 +9,7 @@ import { Reviews } from './portions.ts'
 import { ankiDecks, ankiImport, ankiProfiles } from './anki.ts'
 import { stats } from './stats.ts'
 import { suggest } from './taxonomy.ts'
+import { abstractHtml, sameArticle } from './clip.ts'
 import { graph } from './graph.ts'
 import { Near } from './near.ts'
 import type { LocalId, ProviderId } from './ai/providers.ts'
@@ -112,6 +113,7 @@ export class Core {
     emptyTrash: () => this.sweep(this.library.list({ trashed: true }).flatMap(i => this.library.destroy(i.id))),
     attach: (itemId: number, name: string, data: Uint8Array) => this.attach(itemId, name, data),
     setFileText: (id: number, text: string, pages: number) => this.library.setFileText(id, text, pages),
+    keepsPdf: (id: number, fileId: number) => { const it = this.library.get(id), f = it.files.find(f => f.id === fileId), text = this.db.get('select text from files where id=?', fileId)?.text as string ?? ''; if (!f || sameArticle(it.title, it.source.doi ?? '', text)) return true; this.sweep([this.library.removeFile(fileId)]); if (it.source.abs) this.library.addPart(id, { key: 'abstract', label: 'Abstract', html: abstractHtml(it.source.abs) }); return false },
     removeFile: (id: number) => this.sweep([this.library.removeFile(id)]),
     saveImage: (data: Uint8Array, mime: string) => this.saveImage(data, mime),
     search: (q: string) => this.library.search(q),

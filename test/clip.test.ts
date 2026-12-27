@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { Core } from '../core/core.ts'
-import { clean, clip } from '../core/clip.ts'
+import { clean, clip, sameArticle } from '../core/clip.ts'
 import { Tasks } from '../core/ai/tasks.ts'
 import { PubMed } from '../core/pubmed.ts'
 import { start } from '../scripts/fake-model.ts'
@@ -27,10 +27,19 @@ test('an article is saved once, and a later PDF joins the copy already there', a
   expect(clip(core, clean(page), pdf).status).toBe('have'); expect(core.library.list({ kind: 'papers' }).length).toBe(1)
   expect(clip(core, clean({ ...page, doi: '10.1000/other' })).status).toBe('saved')
 })
+test('a side document is told apart from the article and removed', () => {
+  const t = 'Early walking after ablation in adults with sample rhythm', body = 'Walking shortened the stay in adults with a sample rhythm after ablation. '.repeat(8)
+  expect(sameArticle(t, '', `REVIEW Early Walking After Ablation in Adults with Sample Rhythm. ${body}`)).toBe(true); expect(sameArticle(t, '10.1000/abc', `doi: 10.1000/ABC ${'Other words entirely here. '.repeat(20)}`)).toBe(true)
+  expect(sameArticle(t, '', `ICMJE Form for Disclosure of Potential Conflicts of Interest. ${t}. ${'Section 1. Identifying information. '.repeat(20)}`)).toBe(false); expect(sameArticle(t, '', `Supplementary Appendix. Supplement to: ${t}. ${body}`)).toBe(false); expect(sameArticle(t, '', 'Instructions about grants and other money. '.repeat(20))).toBe(false)
+  expect(sameArticle(t, '', 'scan')).toBe(true)
+  const id = clip(core, clean(page), pdf).id, file = core.library.get(id).files[0].id
+  core.api.setFileText(file, 'Instructions about grants and other money. '.repeat(20), 2)
+  expect(core.api.keepsPdf(id, file)).toBe(false); expect(core.library.get(id).files).toEqual([]); expect(core.library.get(id).title).toBe('Diuretics compared in heart failure'); expect(core.library.get(id).sections.find(s => s.key === 'abstract')!.html).toContain('Congestion is common')
+})
 test('PubMed fills in the details, and a title of my own and my notes stay', async () => {
   const id = clip(core, clean(page), pdf).id
   await tasks.enrich(id); const it = core.library.get(id)
-  expect(it).toMatchObject({ title: 'High-dose diuretics in heart failure', study: 'rct', kind: 'article' }); expect(it.source).toMatchObject({ pmid: '222', doi: '10.1000/abc', journal: 'J Samp' }); expect(it.source.clip).toBeUndefined(); expect(core.library.clipped()).toEqual([])
+  expect(it).toMatchObject({ title: 'High-dose diuretics in heart failure', study: 'rct', kind: 'article' }); expect(it.source).toMatchObject({ pmid: '222', doi: '10.1000/abc', journal: 'J Samp' }); expect(it.source.clip).toBeUndefined(); expect(it.source.abs).toBeUndefined(); expect(core.library.clipped()).toEqual([])
   const mine = core.library.create('article', { title: 'My own name for it', source: { pmid: '111' }, sections: [{ key: 'notes', label: 'Notes', html: '<p>Mine</p>' }] })
   expect(clip(core, clean({ ...page, doi: '', pmid: '111' }), pdf)).toMatchObject({ status: 'added', id: mine }); await tasks.enrich(mine)
   expect(core.library.get(mine).title).toBe('My own name for it'); expect(core.library.get(mine).sections[0].html).toBe('<p>Mine</p>')
@@ -44,7 +53,7 @@ test('Chrome messages reach the library while the app is open, and wait while it
   const inbox = join(dir, 'Inbox'), told: string[] = [], m = { type: 'clip', ...page, pdf: pdf.toString('base64') }
   expect(await answer(inbox, m)).toMatchObject({ status: 'waiting', title: 'Diuretics compared in heart failure' }); expect(core.library.list({ kind: 'papers' }).length).toBe(0)
   const stop = inboxOf(() => core, inbox, r => told.push(r.status))
-  expect(told).toEqual(['saved']); expect(core.library.list({ kind: 'papers' })[0].files).toBe(1)
+  expect(told).toEqual(['saved']); expect(core.library.list({ kind: 'papers' })[0].files).toBe(1); expect(core.library.get(core.library.list({ kind: 'papers' })[0].id).source).not.toHaveProperty('pdf')
   expect(await answer(inbox, m)).toMatchObject({ status: 'have' })
   expect(await answer(inbox, { ...m, pdf: Buffer.from('<html>').toString('base64') })).toMatchObject({ status: 'error' }); expect(await answer(inbox, { type: 'other' })).toMatchObject({ status: 'error' })
   stop(); expect(readdirSync(inbox).filter(f => /json|pdf|done|open/.test(f))).toEqual([])

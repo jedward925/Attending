@@ -2,11 +2,13 @@ import type { Core } from './core.ts'
 import type { Source } from './types.ts'
 import { studyOf } from './studies.ts'
 import { suggest } from './taxonomy.ts'
+import { stemmed } from './ai/text.ts'
 
 export interface Clip { title: string; doi: string; pmid: string; url: string; authors: string; journal: string; year: string; abstract: string }
 export interface Clipped { status: 'saved' | 'added' | 'have'; id: number; title: string }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+export const abstractHtml = (s: string) => `<p>${esc(s)}</p>`
 const line = (v: unknown, most: number) => typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, most) : ''
 export const doiOf = (s: string) => s.match(/\b10\.\d{4,9}\/[^\s"<>]+[^\s"<>.,;)]/)?.[0] ?? ''
 const author = (a: string) => { const [last, first] = a.includes(',') ? a.split(/,\s*/) : [a.split(' ').at(-1)!, a.split(' ').slice(0, -1).join(' ')]; return `${last} ${(first ?? '').split(/[\s.-]+/).map(w => w[0] ?? '').join('').toUpperCase()}`.trim() }
@@ -38,11 +40,19 @@ export function clip(core: Core, m: Clip, pdf?: Uint8Array): Clipped {
       return { status: 'added', id: have, title: it.title }
     }
     const { title, abstract, ...source } = m, g = suggest(abstract, title), study = studyOf({ title, text: abstract })
-    const id = core.library.create('article', { title, tags: ['to-read'], systems: g.systems, specialty: g.specialty, source: Object.fromEntries(Object.entries(source).filter(x => x[1])) })
+    const id = core.library.create('article', { title, tags: ['to-read'], systems: g.systems, specialty: g.specialty, source: Object.fromEntries(Object.entries({ ...source, abs: pdf ? abstract : '' }).filter(x => x[1])) })
     if (study === 'case') core.library.retype(id, 'case')
-    if (abstract && !pdf) core.library.addPart(id, { key: 'abstract', label: 'Abstract', html: `<p>${esc(abstract)}</p>` })
+    if (abstract && !pdf) core.library.addPart(id, { key: 'abstract', label: 'Abstract', html: abstractHtml(abstract) })
     if (pdf) core.attach(id, name, pdf)
     core.library.mark(id, title || '-')
     return { status: 'saved', id, title }
   })
+}
+
+export function sameArticle(title: string, doi: string, text: string): boolean {
+  const want = [...new Set(stemmed(title))], head = text.slice(0, 9000), tight = (s: string) => s.toLowerCase().replace(/\s+/g, '')
+  if (want.length < 3 || text.trim().length < 300) return true
+  if (/form for disclosure of potential conflicts|this supplement contains/i.test(head.slice(0, 1500)) || /supplement(?:ary|al)?\s+(?:appendix|materials?)/i.test(head.slice(0, 300))) return false
+  const have = ` ${stemmed(head).join(' ')} `, near = tight(head)
+  return want.filter(w => have.includes(` ${w}`) || (w.length > 6 && near.includes(w))).length / want.length >= 0.5 || (!!doi && near.includes(tight(doi)))
 }

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Save to Attending",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Saves the article you are reading to your Attending library, on this Mac only.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxbli9AjM3P5QeJuwAx+OZQGKZCu6MlZKOmPOnxtrt5zzCpc8TEwDXuNwCOOPZLoW89xVzbeqSHag4gZPVP+blKVxKY3RV/2zY0odPV7TOvyDaongAnJsyGkuzM2BSdTvz5Z5UKMaOnkcia8pVxu0u6Zf9jBwVAzSOSfMegNd7EAmd7baH76Q2tRwj0hbdNsu4WNLwaQxY0Z3oQCgiqFTaL4q6QSczAZ8WdPg+vOL2wBrdaedb2WwsUS3BKXupCWctOhGtIRHYSu/VDsxj2YXUm0UD8Xgv5A54Tqfc0mvl+XZSBGx7yuQr5JDNPXer6gd41g4wyMdKNe7j0TQ1um3FQIDAQAB",
   "minimum_chrome_version": "120",

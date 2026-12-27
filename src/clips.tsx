@@ -14,7 +14,9 @@ export async function finishClips() {
       for (const id of await api.clipped()) {
         const it = await api.item(id), file = it.files.find(f => !f.pages)
         const r = file ? await readPdf(file).catch(() => null) : null
-        await ai.enrich(id, r?.title ?? '').catch(() => null)
+        const right = !file || !r || await api.keepsPdf(id, file.id)
+        if (!right) toast('That PDF was a different document, so only the details were saved. Open the article’s PDF in Chrome and click the button there.')
+        await ai.enrich(id, right ? r?.title ?? '' : '').catch(() => null)
         refresh()
         const s = await ai.status()
         if (s.ready && s.provider === 'local' && !fillingAll.get().job) startFill(id)

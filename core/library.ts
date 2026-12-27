@@ -107,7 +107,7 @@ export class Library {
     this.index(id)
   }
   learned(id: number, p: { title?: string; source: Partial<Source>; systems: string[]; specialty: string }) {
-    const it = this.row(this.db.get('select * from items where id=?', id)), { clip = '', ...old } = it.source
+    const it = this.row(this.db.get('select * from items where id=?', id)), { clip = '', abs: _, ...old } = it.source
     this.db.tx(() => {
       this.db.run('update items set title=?, source=?, specialty=? where id=?', p.title && (it.title === clip || !it.title) ? p.title : it.title, JSON.stringify({ ...p.source, ...Object.fromEntries(Object.entries(old).filter(([k, v]) => v && !(k in p.source && ['authors', 'journal', 'year'].includes(k)))), ...(old.study !== undefined ? { study: old.study } : {}) }), it.specialty || p.specialty, id)
       if (!it.systems.length) for (const s of p.systems) this.db.run('insert or ignore into item_systems(item_id, system) values(?,?)', id, s)

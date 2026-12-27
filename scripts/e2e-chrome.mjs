@@ -13,6 +13,7 @@ const dir = mkdtempSync(join(tmpdir(), 'attending-chrome-')), browser = join(dir
 mkdirSync(browser); mkdirSync('shots', { recursive: true })
 const text = 'BT /F1 14 Tf 60 720 Td (Loop diuretics relieve congestion in acute heart failure.) Tj ET'
 const PDF = `%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n4 0 obj<</Length ${text.length}>>stream\n${text}\nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Size 6/Root 1 0 R>>\n%%EOF`
+const FORM = PDF.replace(text, t => t).replace(/4 0 obj[^]*?endobj/, () => { const t = 'BT /F1 9 Tf 40 760 Td 11 TL ' + Array(30).fill('(Section one asks about grants and other money paid to the writer.) Tj T*').join(' ') + ' ET'; return `4 0 obj<</Length ${t.length}>>stream\n${t}\nendstream endobj` })
 const page = (title, tags, body = '') => `<!doctype html><title>${title} | Sample</title>${Object.entries(tags).map(([k, v]) => [v].flat().map(x => `<meta name="${k}" content="${x}">`).join('')).join('')}<h1>${title}</h1>${body}`
 const SITES = {
   'www.nejm.org/doi/full/10.1056/NEJMoa1': page('A trial of early walking after surgery in adults', { 'dc.Title': 'A trial of early walking after surgery in adults', 'dc.Creator': ['Jane Doe', 'Richard Roe'], 'dc.Identifier': '10.1056/NEJMoa1', 'dc.Date': '2026-02-03', 'citation_journal_title': 'New England Journal of Medicine' }, '<section id="summary-abstract" role="doc-abstract"><p>Early walking shortened the stay.</p></section>'),
@@ -24,6 +25,11 @@ const SITES = {
   'www.thelancet.com/action/showPdf': page('Sign in', {}),
   'www.thelancet.com/late/showPdf.pdf': 'pdf',
   'pubmed.ncbi.nlm.nih.gov/222/': page('High-dose diuretics in heart failure', { citation_title: 'High-dose diuretics in heart failure', citation_pmid: '222', citation_doi: '10.1000/abc' }, '<div class="abstract-content">Congestion.</div>'),
+  'evidence.nejm.org/doi/full/10.1056/EVIDra1': page('Early walking and the role of shoes in recovery', { 'dc.Title': 'Early walking and the role of shoes in recovery', 'dc.Identifier': '10.1056/EVIDra1' }, '<section role="doc-abstract">Shoes help.</section><a href="/doi/suppl/10.1056/EVIDra1/suppl_file/evidra1_disclosures.pdf">Disclosure Forms</a><a href="/files/evidra1.pdf">Supplementary Appendix</a>'),
+  'evidence.nejm.org/doi/pdf/10.1056/EVIDra1': page('Subscribe', {}),
+  'evidence.nejm.org/doi/suppl/10.1056/EVIDra1/suppl_file/evidra1_disclosures.pdf': 'form', 'evidence.nejm.org/files/evidra1.pdf': 'form',
+  'evidence.nejm.org/doi/full/10.1056/EVIDra2': page('Sample stretching before long flights in travelers', { 'dc.Title': 'Sample stretching before long flights in travelers', 'dc.Identifier': '10.1056/EVIDra2' }, '<section role="doc-abstract">Stretching helps.</section><a href="/files/2.pdf">PDF</a>'),
+  'evidence.nejm.org/files/2.pdf': 'form',
   'www.nejm.org/': page('Home', {}),
   'www.nejm.org/doi/full/10.1056/NEJMoa9': '<!doctype html><title>Just a moment...</title><h1>Checking</h1>',
   'example.org/paper': page('Some other journal article about asthma care', { citation_title: 'Some other journal article about asthma care', citation_pdf_url: 'https://example.org/paper.pdf' }),
@@ -35,7 +41,7 @@ const seen = [], site = createServer({ key: readFileSync(join(dir, 'k')), cert: 
   seen.push(at)
   if (!what) return r.writeHead(404).end()
   if (what[0] === '>') return r.writeHead(302, { location: what.slice(1) }).end()
-  r.writeHead(200, { 'content-type': what === 'pdf' ? 'application/pdf' : 'text/html' }).end(what === 'pdf' ? PDF : what)
+  r.writeHead(200, { 'content-type': /^(pdf|form)$/.test(what) ? 'application/pdf' : 'text/html' }).end(what === 'pdf' ? PDF : what === 'form' ? FORM : what)
 })
 await new Promise(r => site.listen(0, '127.0.0.1', r))
 const fake = await start(), env = { ...process.env, ATTENDING_HIDDEN: '1', ATTENDING_PUBMED: fake.url, ATTENDING_DIR: dir, ATTENDING_CHROME: browser, ATTENDING_AI: join(dir, 'ai') }
@@ -80,10 +86,15 @@ try {
   })
   await step('JAMA article whose PDF is on another site', async () => { assert.equal((await press('jamanetwork.com/journals/jama/fullarticle/2'))[2], 'With its PDF.') })
   await step('Lancet article without access keeps the abstract', async () => {
-    const r = await press('www.thelancet.com/journals/lancet/article/PIIS1/fulltext', 'no-pdf'); assert.equal(r[0], 'Saved to read'); assert.match(r[2], /could not be reached/)
+    const r = await press('www.thelancet.com/journals/lancet/article/PIIS1/fulltext', 'no-pdf'); assert.equal(r[0], 'Saved to read'); assert.match(r[2], /did not hand over/)
     const it = await app.api('item', (await papers()).find(x => /kidney/.test(x.title)).id); assert.match(it.sections.find(s => s.key === 'abstract').html, /Kidney disease is common/)
   })
   await step('PubMed article gets its details from PubMed', async () => { assert.equal((await press('pubmed.ncbi.nlm.nih.gov/222/'))[0], 'Saved to read'); await until(async () => (await papers()).some(x => x.study === 'rct')) })
+  await step('a disclosure form is never taken for the article', async () => { const r = await press('evidence.nejm.org/doi/full/10.1056/EVIDra1'); assert.match(r[2], /did not hand over the PDF/); assert(!seen.some(x => /evidra1/.test(x))) })
+  await step('a wrong PDF is noticed and removed', async () => {
+    assert.equal((await press('evidence.nejm.org/doi/full/10.1056/EVIDra2'))[2], 'With its PDF.'); await app.p.getByText('That PDF was a different document').waitFor()
+    const id = (await papers()).find(x => /stretching/i.test(x.title)).id; assert.equal((await app.api('item', id)).files.length, 0); await until(async () => /Stretching helps/.test((await app.api('item', id)).sections.find(s => s.key === 'abstract')?.html))
+  })
   await step('the same article is not saved twice', async () => { const n = (await papers()).length; assert.deepEqual((await press('www.nejm.org/doi/full/10.1056/NEJMoa1', 'have'))[0], 'Already in your library'); assert.equal((await papers()).length, n) })
   await step('a PDF tab joins the article it belongs to', async () => { const n = (await papers()).length, r = await press('www.nejm.org/doi/pdf/10.1056/NEJMoa1'); assert.equal(r[0], 'Already in your library'); assert.equal((await papers()).length, n) })
   await step('a page that is no article is refused', async () => { assert.equal((await press('www.nejm.org/', 'none'))[0], 'This does not look like an article') })
