@@ -7,7 +7,7 @@ A free Mac app for learning medicine. Your notes, diagnostic schemas, illness sc
 - **Library.** Notes, branching diagnostic schemas, illness scripts, articles with their PDFs, and cases. Entries are sorted by organ system and by specialty, link to each other, and can be compared side by side.
 - **Cards.** Fill in the blank, question and answer, both directions, and image labels. Scheduling uses FSRS, the same algorithm as Anki. You can copy decks from Anki with their review history. Your Anki collection is only read, never changed.
 - **Drafted cards.** The model reads an entry, a PDF or a selected passage and proposes cards. Each one has to quote a sentence from the source. Nothing is studied until you approve it.
-- **Practice.** New clinical questions at four difficulty levels, by organ system or specialty. Each question is answered a second time as a check before you see it. Missed questions become draft cards.
+- **Practice.** New clinical questions at four difficulty levels, by organ system or specialty. Before you see a question, it is answered a second time and its explanation is checked against the case. The heavy model is much better at this than the light one. Missed questions become draft cards.
 - **Learn.** A lesson on any topic, written from your library and current PubMed abstracts, with numbered sources. It also suggests lessons on what you are forgetting.
 - **Second brain.** A web of everything you have saved, built automatically from your links, organ systems, and the ideas entries and cards share. Each organ system also has a page that pulls together what you know, with a source for each line.
 - **PubMed.** Search for articles and save them. When the full text is free, it is saved for reading offline.
