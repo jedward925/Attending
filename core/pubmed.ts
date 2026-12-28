@@ -31,8 +31,19 @@ const FILTER: Record<Kind, string> = {
   guideline: ' AND (guideline[pt] OR practice guideline[pt] OR consensus development conference[pt] OR consensus statement[ti] OR guideline*[ti])',
   trial: ' AND randomized controlled trial[pt]', any: '',
 }
+const TEACH = ' AND (review[pt] OR systematic review[pt] OR guideline[pt] OR practice guideline[pt] OR consensus development conference[pt])'
 export const TOP = ['N Engl J Med', 'JAMA', 'Lancet']
 const LEADING = ['BMJ', 'Ann Intern Med', 'JAMA Intern Med', 'Am Fam Physician', 'Cleve Clin J Med', 'Mayo Clin Proc', 'Am J Med', 'Med Clin North Am', 'NEJM Evid', 'JAMA Netw Open', 'Circulation', 'J Am Coll Cardiol', 'Eur Heart J', 'JAMA Cardiol', 'Chest', 'Am J Respir Crit Care Med', 'Lancet Respir Med', 'Thorax', 'Crit Care Med', 'Intensive Care Med', 'Gastroenterology', 'Am J Gastroenterol', 'Gut', 'Hepatology', 'J Hepatol', 'Clin Gastroenterol Hepatol', 'Lancet Gastroenterol Hepatol', 'Am J Kidney Dis', 'J Am Soc Nephrol', 'Clin J Am Soc Nephrol', 'Kidney Int', 'Diabetes Care', 'J Clin Endocrinol Metab', 'Lancet Diabetes Endocrinol', 'Thyroid', 'Blood', 'Blood Adv', 'J Thromb Haemost', 'Lancet Haematol', 'J Clin Oncol', 'Clin Infect Dis', 'Lancet Infect Dis', 'Arthritis Rheumatol', 'Ann Rheum Dis', 'Lancet Rheumatol', 'Neurology', 'Stroke', 'JAMA Neurol', 'Lancet Neurol', 'JAMA Dermatol', 'J Am Acad Dermatol', 'Obstet Gynecol', 'JAMA Psychiatry', 'Am J Psychiatry', 'J Hosp Med', 'J Gen Intern Med']
+const LOOSE = /^(acute|chronic|disease|syndrome|disorder|infection|failure|type|primary|secondary|idiopathic|severe|with|and|the|for|of|in|on|to|an?|\d+)$/
+const stems = (t: string) => t.toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, ' ').split(' ').filter(Boolean).map(w => w.length > 4 ? w.replace(/(ies|es|is|s|y)$/, '') : w)
+export function fits(topic: string, title: string): number {
+  const plain = topic.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean), t = ` ${stems(title).join(' ')} `
+  for (const [a, b] of [['acute', 'chronic'], ['chronic', 'acute']]) if (plain.includes(a) && t.includes(` ${b} `) && !t.includes(` ${a} `)) return 0
+  const tight = plain.filter(w => !LOOSE.test(w)), want = stems((tight.length ? tight : plain).join(' '))
+  return want.length ? want.filter(w => t.includes(` ${w}`)).length / want.length : 0
+}
+const FILLER = /^(diagnosis|diagnostic|treatment|management|managing|evaluation|review|clinical|adults?|patients?|people|their|its|complications|overview|update)$/
+const broad = (topic: string, title: string) => { const l = title.split(/[:?]/)[0].toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w && !LOOSE.test(w) && !FILLER.test(w)), have = ` ${stems(topic).join(' ')} `; return l.length ? l.filter(w => have.includes(` ${stems(w)[0]}`)).length / l.length : 1 }
 const among = (l: string[]) => `(${l.map(j => `"${j}"[jour]`).join(' OR ')})`
 const FIRST = among(TOP), NEXT = among(LEADING)
 export class PubMed {
@@ -65,11 +76,17 @@ export class PubMed {
     const term = `(${q})${FILTER[kind]} AND hasabstract AND english[la] NOT retracted publication[pt]${kind === 'any' ? '' : ' AND ("last 12 years"[dp])'}${from && ` AND ${from}`}`
     return this.find(term, max, signal)
   }
-  async recommend(topic: string, max: number, skip: (p: Paper) => boolean = () => false, signal?: AbortSignal): Promise<Paper[]> {
+  async recommend(topic: string, max: number, skip: (p: Paper) => boolean = () => false, signal?: AbortSignal, top?: 'any' | 'teach'): Promise<Paper[]> {
     const words = topic.replace(/[^\p{L}\p{N} -]+/gu, ' ').split(/[\s-]+/).filter(w => w.length > 1 && !/^(and|or|not|the|of|in|on|with|for|to|a|an)$/i.test(w)).slice(0, 5)
     if (!words.length) return []
     const named = `(${words.map(w => `${w}[ti]`).join(' AND ')})`, indexed = `(${words.join(' ')}[majr])`
     const keep = ` AND hasabstract AND english[la] NOT retracted publication[pt] NOT ((child*[ti] OR pediatric*[ti] OR paediatric*[ti] OR infant*[ti] OR neonat*[ti]) NOT adult*[ti]) NOT ((child[mh] OR infant[mh]) NOT adult[mh])`
+    if (top) {
+      const base = `${top === 'teach' ? TEACH : FILTER.best} AND ${FIRST} AND "last 12 years"[dp]${keep}`, all = new Map<string, Paper>()
+      for (const about of [named, indexed]) for (const p of await this.find(about + base, 20, signal, about === indexed ? words.map(w => w.toLowerCase()) : [])) if (!skip(p)) all.set(p.pmid, p)
+      const newest = new Date().getFullYear() - 5
+      return [...all.values()].map((p, i) => ({ p, i, fit: fits(topic, p.title), broad: broad(topic, p.title), narrow: +!p.types.some(t => /review|guideline|consensus/i.test(t)), old: +(+p.year < newest) })).filter(x => x.fit >= 0.5).sort((a, b) => b.fit - a.fit || a.narrow - b.narrow || a.old - b.old || b.broad - a.broad || a.i - b.i).map(x => x.p).slice(0, max)
+    }
     for (const [about, from, years] of [[named, FIRST, 5], [indexed, FIRST, 5], [named, FIRST, 12], [indexed, FIRST, 12], [named, NEXT, 5], [named, '', 5]] as const) {
       const fresh = (await this.find(`${about}${FILTER.best}${from && ` AND ${from}`} AND "last ${years} years"[dp]${keep}`, max, signal, about === indexed ? words.map(w => w.toLowerCase()) : [])).filter(p => !skip(p))
       if (fresh.length) return fresh

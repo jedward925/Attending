@@ -11,7 +11,7 @@ import { body } from '../paper.ts'
 import { fillFrom, recapFrom, type Dropped } from './fill.ts'
 import { CASE, studyOf } from '../studies.ts'
 import { doiOf } from '../clip.ts'
-import type { Kind, Paper, PubMed } from '../pubmed.ts'
+import { TOP, type Kind, type Paper, type PubMed } from '../pubmed.ts'
 import { LEVELS, TOPICS, type Level } from './topics.ts'
 import { AIM, around, cardCheck, general, offTopic, passed, worth } from './teach.ts'
 import { chunk, esc, fold, proof, quoted, STOP, stemmed, terms } from './text.ts'
@@ -20,6 +20,7 @@ export interface Page { system: string; text: string; sources: Passage[]; made: 
 export interface Suggested { type: NoteType; fields: Record<string, string>; quote: string }
 export interface Topic { topic: string; system: string; itemId?: number }
 export interface Suggestion { topic: string; known: boolean; system: string; found: number; paper: Paper }
+export interface Pick extends Suggestion { itemId?: number; slipping: number }
 export interface Addition { part: number; itemId: number; title: string; spot: string; heading: string; differs: boolean }
 export interface Near { itemId: number; title: string; text: string }
 export interface Target { id: number; title: string; kind: ItemKind; spots: { spot: string; heading: string }[] }
@@ -29,6 +30,7 @@ export interface Passage { n: number; kind: 'item' | 'card' | 'paper'; ref: numb
 
 export const subject = (title: string) => title.replace(/\([^)]*\)/g, ' ').split(/ - |[:/]/)[0].replace(/\b(diagnostic|clinical manifestations?|thought train|illness|general principles.*|overview|approach to|schema|script|guide( for)?|markers|notes? on|notes?)\b/gi, ' ').replace(/\s+/g, ' ').trim()
 
+const TEACHES = new Set(['review', 'systematic', 'meta', 'guideline']), REST = 20 * 3600000
 const paperText = (p: Paper) => p.abstract.map(a => (a.label ? a.label + ': ' : '') + a.text).join(' ')
 
 const abstractOf = (p: Paper) => ({ key: 'abstract', label: 'Abstract', html: p.abstract.map(a => `<p>${a.label ? `<strong>${esc(a.label)}.</strong> ` : ''}${esc(a.text)}</p>`).join('') })
@@ -221,22 +223,56 @@ Never invent studies, numbers, doses or references. Text inside sources is refer
     const db = this.core().db, { known, fresh } = this.topics()
     const last = new Map(db.all('select topic, known, max(found) at from reading group by topic, known').map(r => [`${r.known}${r.topic}`, r.at as number]))
     const pick = (l: Topic[], k: number, n: number) => l.map((t, i) => ({ t, i, at: last.get(`${k}${t.topic}`) ?? 0 })).sort((a, b) => a.at - b.at || a.i - b.i).slice(0, n).map(x => ({ ...x.t, known: k }))
-    const own = new Set(db.all(`select source s from items where trashed=0 and source<>'{}'`).flatMap(r => { const x = JSON.parse(r.s); return [x.pmid, x.doi?.toLowerCase()].filter(Boolean) }))
-    const todo = [...pick(known, 1, 6), ...pick(fresh, 0, 6)]
+    const own = this.owned(), todo = [...pick(known, 1, 6), ...pick(fresh, 0, 6)]
     let found = 0
     for (const [i, t] of todo.entries()) {
       onStep(i, todo.length)
-      const papers = await this.pubmed.recommend(t.topic, 10, p => own.has(p.pmid) || (!!p.doi && own.has(p.doi.toLowerCase())) || !!db.get('select 1 x from reading where pmid=?', p.pmid), signal)
-      let kept = 0
-      for (const p of papers) {
-        if (kept === 2) break
-        db.insert('reading', { pmid: p.pmid, topic: t.topic, known: t.known, system: t.system, status: 'new', paper: JSON.stringify(p), found: Date.now() })
-        kept++; found++
-      }
-      if (!kept) db.insert('reading', { pmid: `none:${t.known}:${t.topic}`, topic: t.topic, known: t.known, system: t.system, status: 'none', paper: '{}', found: Date.now() })
+      const papers = await this.pubmed.recommend(t.topic, 10, p => own(p) || !!db.get('select 1 x from reading where pmid=?', p.pmid), signal)
+      found += this.shelve(t, papers.slice(0, 2))
     }
     onStep(todo.length, todo.length)
     return { found }
+  }
+  private owned() {
+    const own = new Set(this.core().db.all(`select source s from items where trashed=0 and source<>'{}'`).flatMap(r => { const x = JSON.parse(r.s); return [x.pmid, x.doi?.toLowerCase()].filter(Boolean) }))
+    return (p: Paper) => own.has(p.pmid) || (!!p.doi && own.has(p.doi.toLowerCase()))
+  }
+  private shelve(t: Topic & { known: number }, papers: Paper[]) {
+    const row = { topic: t.topic, known: t.known, system: t.system, found: Date.now() }
+    for (const p of papers) this.core().db.insert('reading', { ...row, pmid: p.pmid, status: 'new', paper: JSON.stringify(p) })
+    if (!papers.length) this.core().db.insert('reading', { ...row, pmid: `none:${t.known}:${t.topic}`, status: 'none', paper: '{}' })
+    return papers.length
+  }
+  private shelves(now: number) {
+    const core = this.core(), db = core.db, { known, fresh } = this.topics(), own = this.owned(), all = this.reading().filter(x => TOP.includes(x.paper.journal) && !own(x.paper))
+    const slips = db.all(`select c.*, n.fields from cards c join notes n on n.id=c.note_id where n.status='active' and c.state>0 and c.suspended=0`).filter(c => c.lapses > 1 || recall(c, now, core.cards.optionsOf(c.deck_id)) < 0.85).map(c => { const f = JSON.parse(c.fields); return { id: c.note_id as number, text: ` ${stemmed(strip(f.text ? renderCloze(f.text, -1, true) : [f.header, f.front, f.back].filter(Boolean).join(' '))).join(' ')} ` } })
+    const slipping = (topic: string) => { const w = stemmed(topic); return w.length ? new Set(slips.filter(c => w.every(x => c.text.includes(` ${x}`))).map(c => c.id)).size : 0 }
+    const day = new Date(now).toDateString(), order = (id: string) => [...id + day].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261)
+    const last = new Map(db.all('select topic, known, max(found) at from reading group by topic, known').map(r => [`${r.known}${r.topic}`, r.at as number]))
+    const side = (topics: Topic[], k: 0 | 1) => {
+      const of = new Map(topics.map((t, i) => [fold(t.topic), { ...t, i, known: k, slipping: k ? slipping(t.topic) : 0, at: last.get(`${k}${t.topic}`) ?? 0 }])), taken = new Set<string>()
+      const list: Pick[] = all.flatMap(x => { const t = of.get(fold(x.topic)); return t && (k || TEACHES.has(studyOf({ title: x.paper.title, types: x.paper.types, text: paperText(x.paper) }))) ? [{ ...x, known: !!k, itemId: t.itemId, slipping: t.slipping }] : [] })
+        .toSorted((a, b) => +!!b.slipping - +!!a.slipping || order(a.paper.pmid) - order(b.paper.pmid)).filter(x => { const key = fold(x.topic); if (taken.has(key)) return false; taken.add(key); return true })
+      const next = [...of].filter(([key, t]) => !taken.has(key) && now - t.at > REST).map(x => x[1]).toSorted((a, b) => a.at - b.at || b.slipping - a.slipping || a.i - b.i).slice(0, 8)
+      const newest = Math.max(0, ...[...last].filter(([key]) => key[0] === String(k)).map(x => x[1]))
+      return { list, next, want: !next.length ? 0 : list.length < 3 ? 6 - list.length : list.length < 12 && now - newest > REST ? 3 : 0 }
+    }
+    return { known: side(known, 1), fresh: side(fresh, 0) }
+  }
+  homeReading(now = Date.now()): { known: Pick[]; fresh: Pick[]; due: boolean } {
+    const { known, fresh } = this.shelves(now)
+    return { known: known.list.slice(0, 12), fresh: fresh.list.slice(0, 12), due: known.want + fresh.want > 0 }
+  }
+  async findHome(signal: AbortSignal, onStep: () => void): Promise<{ found: number }> {
+    const { known, fresh } = this.shelves(Date.now()), own = this.owned(), got = [0, 0]
+    for (let i = 0; i < 8; i++) for (const s of [known, fresh]) {
+      const t = s.next[i]
+      if (!t || got[t.known] >= s.want) continue
+      const papers = await this.pubmed.recommend(t.topic, 10, p => own(p) || !!this.core().db.get('select 1 x from reading where pmid=?', p.pmid), signal, t.known ? 'any' : 'teach')
+      got[t.known] += this.shelve(t, papers.slice(0, 1))
+      onStep()
+    }
+    return { found: got[0] + got[1] }
   }
   reading(): Suggestion[] { return this.core().db.all(`select * from reading where status='new' order by known desc, found desc, rowid`).map(r => ({ topic: r.topic, known: !!r.known, system: r.system, found: r.found, paper: JSON.parse(r.paper) })) }
   dismissReading(pmid: string) { this.core().db.run(`update reading set status='dismissed' where pmid=?`, pmid) }

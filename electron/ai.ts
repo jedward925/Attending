@@ -111,6 +111,8 @@ export function createAi(core: () => Core, dir: string, memoryOnly: boolean, vis
     topics: () => tasks.topics(),
     reading: () => tasks.reading(),
     findReading: (id: string) => job(id, s => tasks.findReading(s, (done, of) => send({ kind: 'progress', job: id, done, of }))),
+    homeReading: () => tasks.homeReading(),
+    findHome: (id: string) => job(id, s => tasks.findHome(s, () => send({ kind: 'progress', job: id, done: 0, of: 1 }))),
     dismissReading: (pmid: string) => tasks.dismissReading(pmid),
     saveReading: (pmid: string) => tasks.saveReading(pmid),
     scan: (id: string, o: Parameters<Tasks['scan']>[0]) => job(id, s => tasks.scan(o, s, text => send({ kind: 'stage', job: id, text }))),

@@ -34,7 +34,7 @@ writeFileSync(casePath, pages(CASE))
 const pdfPath = join(dir, 'sample.pdf')
 writeFileSync(pdfPath, pdf(['Loop diuretics relieve congestion in acute heart failure.', 'Check potassium and creatinine every day.']))
 
-const fake = await start()
+const fake = await start(true)
 const app = await _electron.launch({ executablePath: process.env.E2E_APP ?? electron, args: process.env.E2E_APP ? [] : ['.'], env: { ...process.env, ATTENDING_HIDDEN: '1', ATTENDING_PUBMED: fake.url, ATTENDING_OE: fake.url + '/oe', ATTENDING_DIR: dir } })
 const errors = []
 try {
@@ -282,7 +282,7 @@ try {
     assert.equal((await views())[0].on, false)
   })
   await step('recommended reading', async () => {
-    await p.locator('.rail').getByRole('button', { name: 'Reading' }).click(); await btn('Find articles').click()
+    await p.locator('.rail').getByRole('button', { name: 'Reading' }).click(); await p.getByRole('button', { name: /^Find (more )?articles$/ }).click()
     await p.getByRole('heading', { name: 'Topics in your notes' }).waitFor(); await btn('Find more articles').waitFor(); await p.locator('.papers summary').first().click(); await shot('30-reading')
     await p.locator('.papers details[open]').getByRole('button', { name: 'Save to read' }).click(); await p.getByRole('radio', { name: 'To read (1)' }).click()
     await shot('31-toread'); await btn('Mark as read').click(); await p.getByText('Articles you save from the suggestions wait here.').waitFor(); await p.getByRole('radio', { name: 'Read', exact: true }).click(); await btn('Read again').waitFor()
@@ -296,6 +296,16 @@ try {
   })
   }
   if (process.env.E2E_AFTER) await (await import(process.env.E2E_AFTER)).default({ p, step, shot, btn, call, assert, app, dir })
+  await step('home page suggests reading from the three journals', async () => {
+    await btn('Today').click(); const known = p.getByRole('region', { name: 'Strengthen what you know' }), gaps = p.getByRole('region', { name: 'Fill in gaps' })
+    await gaps.locator('details').nth(2).waitFor(); await known.locator('details').first().waitFor(); assert.equal(await gaps.locator('details').count(), 3)
+    for (const t of await p.locator('.recs summary').allInnerTexts()) assert.match(t, /JAMA, 2025, Review article/)
+    const first = await gaps.locator('summary b').first().innerText(); await gaps.locator('summary').first().click(); await shot('56-home-open'); await gaps.getByRole('button', { name: 'Not interested' }).first().click()
+    await p.waitForFunction(t => ![...document.querySelectorAll('.recs summary b')].some(b => b.textContent === t), first); await gaps.locator('details').nth(2).waitFor()
+    const next = await gaps.locator('summary b').first().innerText(); await gaps.locator('summary').first().click(); await gaps.getByRole('button', { name: 'Save to read' }).first().click(); await p.getByText(/^Saved with its/).waitFor()
+    assert.ok((await call('items', {})).value.some(i => i.title === next && i.tags.includes('to-read')))
+    assert.deepEqual(await p.locator('.today h2').allInnerTexts(), ['Recommended reading', 'Organ systems', 'Recent entries'])
+  })
   await step('dark mode and today', async () => { await btn('Today').click(); await shot('15-today'); await p.emulateMedia({ colorScheme: 'dark' }); await shot('16-dark') })
   assert.deepEqual(errors, [])
   console.log(part + ' passed')

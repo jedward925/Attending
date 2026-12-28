@@ -7,7 +7,7 @@ import { linesOf, Tasks } from '../core/ai/tasks.ts'
 import { chunk, proof, quoted } from '../core/ai/text.ts'
 import { LocalModel } from '../core/ai/local.ts'
 import { checkBase, listModels, parseJson, parseList, remote, runaway, type Request } from '../core/ai/providers.ts'
-import { parseFull, parsePapers, PubMed } from '../core/pubmed.ts'
+import { parseFull, parsePapers, fits, PubMed } from '../core/pubmed.ts'
 import { ANSWER, CASE, FULL, PAPERS, start } from '../scripts/fake-model.ts'
 import { body, sentences } from '../core/paper.ts'
 import { check, printed, recapFrom, withPrinted } from '../core/ai/fill.ts'
@@ -303,4 +303,29 @@ test('papers are sorted by type from the PubMed label or the first page, and a c
   const id = core.library.create('article', { title: 'Gout: A Review' }), one = () => core.library.list({ kind: 'papers' }).find(i => i.id === id)!.study
   expect(one()).toBe('review'); core.library.save({ id, source: { study: 'guideline' } }); expect(one()).toBe('guideline')
   expect(core.library.list({ kind: 'note' }).every(i => i.study === '')).toBe(true)
+})
+const found = (pmid: string, title: string, types: string[], journal = 'JAMA', year = '2026') => ({ pmid, pmcid: '', doi: '', title, authors: 'Doe J', journal, year, types, abstract: [] })
+test('the home page strengthens known topics and fills gaps from the three journals only', async () => {
+  const note = entry(), asked: string[] = []
+  const pub = { recommend: async (topic: string, _: number, skip: (p: any) => boolean, _s: unknown, top: string) => { asked.push(`${top} ${topic}`); return [found('9' + [...topic].reduce((h, c) => h * 31 % 9973 + c.charCodeAt(0), 7), `${topic}: A Review`, ['Review'])].filter(p => !skip(p)) } }
+  const t = new Tasks(() => core, async () => '', pub as any)
+  const shelve = (pmid: string, title: string, types: string[], journal: string, topic: string, known: number) => core.db.insert('reading', { pmid, topic, known, system: '', status: 'new', paper: JSON.stringify(found(pmid, title, types, journal)), found: 1 })
+  shelve('1', 'Other journal', ['Review'], 'Blood', 'Acute heart failure', 1); shelve('2', 'A trial', ['Randomized Controlled Trial'], 'JAMA', 'Aortic stenosis', 0)
+  expect(t.homeReading()).toMatchObject({ known: [], fresh: [], due: true })
+  await t.findHome(signal, () => {})
+  const h = t.homeReading()
+  expect(h.known.map(x => [x.topic, x.itemId])).toEqual([['Acute heart failure', note]]); expect(h.fresh).toHaveLength(6); expect(h.due).toBe(false)
+  expect(asked.filter(a => /heart failure/.test(a))).toEqual(['any Acute heart failure']); expect(asked.filter(a => a.startsWith('teach'))).toHaveLength(6)
+  expect(new Set(h.fresh.map(x => x.topic)).size).toBe(6); expect(t.homeReading().fresh).toEqual(h.fresh)
+  t.dismissReading(h.fresh[0].paper.pmid); expect(t.homeReading().fresh.map(x => x.paper.pmid)).toEqual(h.fresh.slice(1).map(x => x.paper.pmid))
+  const gap = h.fresh[1]; core.library.create('article', { title: gap.paper.title, source: { pmid: gap.paper.pmid } })
+  expect(t.homeReading().fresh.some(x => x.paper.pmid === gap.paper.pmid)).toBe(false)
+  expect(t.homeReading(Date.now() + 86400000).due).toBe(true)
+})
+test('home suggestions match the topic by title, and broad recent reviews come first', async () => {
+  expect(fits('Acute pancreatitis', 'Chronic pancreatitis')).toBe(0); expect(fits('Acute coronary syndrome', 'Diagnosis and Treatment of Acute Coronary Syndromes: A Review')).toBe(1)
+  expect(fits('Idiopathic Inflammatory Myopathies', 'Inflammatory Myopathies')).toBe(1); expect(fits('Pacemaker', 'Rate control in atrial fibrillation')).toBe(0); expect(fits('Neutrophilic Dermatoses', 'Hidradenitis suppurativa')).toBe(0)
+  const pub = new PubMed(fake.url) as any, year = new Date().getFullYear()
+  pub.find = async () => [found('1', 'Drug X in COPD', ['Randomized Controlled Trial'], 'JAMA', `${year}`), found('2', 'Inhaler technique for COPD', ['Review'], 'JAMA', `${year}`), found('3', 'COPD: A Review', ['Review'], 'Lancet', `${year - 1}`), found('4', 'COPD', ['Review'], 'Lancet', `${year - 9}`), found('5', 'Asthma', ['Review'])]
+  expect((await pub.recommend('COPD', 8, () => false, undefined, 'any')).map((p: any) => p.pmid)).toEqual(['3', '2', '4', '1'])
 })

@@ -1,6 +1,7 @@
-import { useState } from 'react'
-import { Check, FileText, RotateCcw, Search, Square, X } from 'lucide-react'
-import type { Suggestion } from '../core/ai/tasks.ts'
+import { useEffect, useRef, useState } from 'react'
+import { Check, ChevronRight, FileText, RotateCcw, Search, Square, X } from 'lucide-react'
+import type { Pick, Suggestion } from '../core/ai/tasks.ts'
+import { STUDIES, studyOf } from '../core/studies.ts'
 import { TOP } from '../core/pubmed.ts'
 import type { ItemSummary } from '../core/types.ts'
 import { systemName } from '../core/taxonomy.ts'
@@ -41,11 +42,51 @@ export function ReadingPage() {
   )
 }
 
-function Group({ title, list }: { title: string; list: Suggestion[] }) {
+const home = store({ job: '', failed: '' })
+hear(e => { if (e.kind === 'progress' && e.job === home.get().job) refresh() })
+async function look() {
+  const job = jobId('home')
+  home.set({ job, failed: '' })
+  try { await ai.findHome(job); home.set({ job: '' }) } catch (e) { home.set({ job: '', failed: e instanceof Error ? e.message : String(e) }) }
+  refresh()
+}
+const NAMES: Record<string, string> = { 'N Engl J Med': 'NEJM', Lancet: 'The Lancet' }
+
+export function Recommended() {
+  const [d] = useData(() => ai.homeReading(), []), s = home.use(), held = useRef<Record<string, string[]>>({})
+  useEffect(() => { home.set({ failed: '' }) }, [])
+  useEffect(() => { if (d?.due && !s.job && !s.failed) look() }, [d, s.job, s.failed])
+  const { busy, save, drop } = usePicks()
+  if (!d) return null
+  const show = (key: 'known' | 'fresh') => {
+    const kept = (held.current[key] ?? []).flatMap(id => d[key].find(x => x.paper.pmid === id) ?? [])
+    const list = [...kept, ...d[key].filter(x => !kept.includes(x))].slice(0, 3)
+    held.current[key] = list.map(x => x.paper.pmid)
+    return list
+  }
+  const why = (x: Pick) => x.known ? <>From your notes on {x.topic}{x.slipping > 0 && <>. <em>You may be forgetting {plural(x.slipping, 'card')}</em></>}</> : x.itemId ? <>Your entry on {x.topic} is still empty</> : <>Not in your library yet: {x.topic}</>
+  const about = (x: Pick) => { const t = studyOf({ title: x.paper.title, types: x.paper.types }); return <><ChevronRight size={16} /><span>{[NAMES[x.paper.journal] ?? x.paper.journal, x.paper.year, t && STUDIES[t].name].filter(Boolean).join(', ')}</span><span>{why(x)}</span></> }
+  const side = (title: string, key: 'known' | 'fresh', none: string) => { const list = show(key); return (
+    <section aria-label={title}><h3>{title}</h3>
+      <div className="papers">{list.map(x => <PaperRow key={x.paper.pmid} p={x.paper} about={about(x)}><button className="primary" disabled={!!busy} onClick={() => save(x)}>{busy === x.paper.pmid ? 'Saving…' : 'Save to read'}</button><button onClick={() => drop(x)}><X size={14} />Not interested</button></PaperRow>)}</div>
+      {!list.length && <p className="quiet">{s.job ? 'Looking in NEJM, JAMA and The Lancet…' : s.failed ? 'None saved from last time.' : none}</p>}</section>) }
+  return <>
+    <div className="row apart"><h2>Recommended reading</h2><button className="plain" onClick={() => go('reading')}>All reading</button></div>
+    {s.failed && <div className="row"><p className="quiet small">{s.failed}</p><button onClick={look}>Try again</button></div>}
+    {(!s.failed || d.known.length + d.fresh.length > 0) && <div className="recs">{side('Strengthen what you know', 'known', 'Nothing new on the topics in your notes today.')}{side('Fill in gaps', 'fresh', 'Nothing new on topics you have not studied today.')}</div>}
+  </>
+}
+
+function usePicks() {
   const [busy, setBusy] = useState('')
-  if (!list.length) return null
   const save = async (x: Suggestion) => { setBusy(x.paper.pmid); const r = await attempt(ai.saveReading(x.paper.pmid)); setBusy(''); if (r) { refresh(); toast(r.full ? 'Saved with its full text' : 'Saved with its abstract', { label: 'Open', run: () => go('item/' + r.id) }) } }
   const drop = (x: Suggestion) => attempt(async () => { await ai.dismissReading(x.paper.pmid); refresh() })
+  return { busy, save, drop }
+}
+
+function Group({ title, list }: { title: string; list: Suggestion[] }) {
+  const { busy, save, drop } = usePicks()
+  if (!list.length) return null
   const topics = [...new Set(list.map(x => x.topic))]
   return (
     <section className="reading"><h2>{title}</h2>{topics.map(t => { const l = list.filter(x => x.topic === t); return (

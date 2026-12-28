@@ -54,8 +54,8 @@ export function LearnPage({ settings, change, onCard }: { settings: Settings; ch
   )
 }
 
-export const PaperRow = ({ p, children }: { p: Paper; children: ReactNode }) => (
-  <details><summary><b>{p.title}</b><small>{[p.authors.split(', ').slice(0, 1).join() + (p.authors.includes(',') ? ' et al.' : ''), p.journal, p.year].filter(Boolean).join(', ')}{p.pmcid ? '. Free full text' : ''}</small></summary>
+export const PaperRow = ({ p, children, about }: { p: Paper; children: ReactNode; about?: ReactNode }) => (
+  <details><summary><b>{p.title}</b><small>{about ?? <>{[p.authors.split(', ').slice(0, 1).join() + (p.authors.includes(',') ? ' et al.' : ''), p.journal, p.year].filter(Boolean).join(', ')}{p.pmcid ? '. Free full text' : ''}</>}</small></summary>
     {p.abstract.map((a, i) => <p key={i}>{a.label && <b>{a.label}. </b>}{a.text}</p>)}{!p.abstract.length && <p className="quiet">PubMed has no abstract for this one.</p>}
     <div className="row">{children}<button onClick={() => ai.openPaper(p.pmid)}><ExternalLink size={14} />PubMed</button></div></details>
 )

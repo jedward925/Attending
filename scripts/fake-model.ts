@@ -50,14 +50,15 @@ const reply = (b: any) => {
   if (/personal page on one organ system/.test(sys)) return '## Heart failure\n\n- Loop diuretics relieve congestion [1].'
   return /Answer only from/.test(sys) ? 'Use a **loop diuretic** to relieve congestion [1].\n\n- Check potassium and creatinine every day [1, 9]' : 'This is well established, but check a current guideline.'
 }
-export const start = () => new Promise<{ url: string; sent: () => string[]; stop: () => void }>(ok => {
-  const from = requests.length
+const invented = (id: string) => paper(id, `Topic ${id}: A Review.`, 'Review').replace('J Samp', 'JAMA')
+export const start = (many = false) => new Promise<{ url: string; sent: () => string[]; stop: () => void }>(ok => {
+  const from = requests.length, named = new Map<string, string>()
   const s = createServer((req, res) => {
     let body = ''
     req.on('data', c => { body += c }).on('end', () => {
       if (req.url!.startsWith('/v1/oe')) { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(SITE) }
-      if (req.url!.endsWith('/esearch.fcgi')) { requests.push({ url: req.url!, body }); return res.end(JSON.stringify({ esearchresult: { idlist: /nothing/.test(body) || (/rare/.test(body) && /Engl/.test(body)) ? [] : ['111', '222'] } })) }
-      if (req.url!.endsWith('/efetch.fcgi')) { requests.push({ url: req.url!, body }); return res.end(body.includes('db=pmc') ? FULL : PAPERS) }
+      if (req.url!.endsWith('/esearch.fcgi')) { requests.push({ url: req.url!, body }); const term = new URLSearchParams(body).get('term') ?? '', topic = many && /last 12 years/.test(term) && /Engl/.test(term) ? term.match(/^\(([^()]*)\)/)![1].replace(/\[(ti|majr)\]/g, '').replace(/ AND /g, ' ') : ''; if (topic) { const id = String(5000 + [...topic].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 90000, 7)); named.set(id, topic); return res.end(JSON.stringify({ esearchresult: { idlist: [id] } })) } return res.end(JSON.stringify({ esearchresult: { idlist: /nothing/.test(body) || (/rare/.test(body) && /Engl/.test(body)) ? [] : ['111', '222'] } })) }
+      if (req.url!.endsWith('/efetch.fcgi')) { requests.push({ url: req.url!, body }); const id = new URLSearchParams(body).get('id') ?? ''; return res.end(body.includes('db=pmc') ? FULL : named.has(id) ? `<PubmedArticleSet>${invented(id).replace(`Topic ${id}`, named.get(id)!)}</PubmedArticleSet>` : PAPERS) }
       requests.push({ url: req.url!, auth: req.headers.authorization, body })
       if (req.headers.authorization !== 'Bearer good-key') { res.writeHead(401, { 'content-type': 'application/json' }); return res.end('{"error":{"message":"bad key"}}') }
       if (req.url!.endsWith('/models')) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ object: 'list', data: [{ id: 'fake-large', object: 'model' }, { id: 'fake-small', object: 'model' }] })) }
