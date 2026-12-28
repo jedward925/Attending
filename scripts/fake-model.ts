@@ -20,6 +20,7 @@ Check potassium and creatinine every day.
 2. Sample Society. A sample guideline
 for congestion. 2024.`
 const SITE = '<!doctype html><title>Sample evidence</title><h1>Sample evidence</h1><input aria-label="Ask"><p>Answer text</p><a id="out" href="https://example.com/paper" target="_blank">Reference</a><a id="next" href="/v1/oe?next">Next</a>'
+export const mood = { old: false }
 const reply = (b: any) => {
   const sys = b.messages[0].content, user = b.messages.at(-1).content
   if (/spaced-repetition/.test(sys)) return JSON.stringify({ cards: [
@@ -42,11 +43,16 @@ const reply = (b: any) => {
   }
   if (/You write a short reminder/.test(sys)) { const n = (t: string) => user.match(new RegExp(`\\[(\\d+)\\] [^\\n]*${t}`))?.[1] ?? '0'; return `## recap\n- A 60-year-old man had three days of fever and a painful swollen knee. [${n('60-year-old')}]\n- The final diagnosis was septic arthritis. [${n('final diagnosis')}]\n- The knee needed 6 weeks of treatment. [${n('final diagnosis')}]` }
   if (/You check flash cards/.test(sys)) return [...user.matchAll(/^Card (\d+): (.*)$/gm)].map(m => `Card ${m[1]}: ${/twice a week/.test(m[2]) ? 'wrong, the source says every day' : 'ok'}`).join('\n')
+  if (/You help find where a medical guideline/.test(sys)) return JSON.stringify({ cards: [...user.matchAll(/^Card (\d+): /gm)].map(m => ({ card: +m[1], words: 'diuretics congestion potassium creatinine' })) })
+  if (mood.old && /You compare flash cards with the newest/.test(sys)) return JSON.stringify({ checks: [...user.matchAll(/^Card (\d+): (.*)$/gm)].map(m => ({ card: +m[1], card_says: m[2], guideline_says: 'Potassium and creatinine should be checked every day during diuresis.', conflict: true })) })
+  if (/You compare flash cards with the newest/.test(sys)) return JSON.stringify({ checks: [...user.matchAll(/^Card (\d+): (.*)$/gm)].map(m => ({ card: +m[1], card_says: m[2], guideline_says: /loop diuretics/.test(m[2]) ? 'Loop diuretics are recommended to relieve congestion in acute heart failure.' : 'nothing', conflict: false })) })
+  if (/a doctor could follow both/.test(sys)) return [...user.matchAll(/^Pair (\d+)$/gm)].map(m => `Pair ${m[1]}: clash, the timing differs`).join('\n')
+  if (/You check a medical lesson/.test(sys)) return [...user.matchAll(/^Point (\d+): (.*)$/gm)].map(m => `Point ${m[1]}: ${/Loop diuretics relieve|A trial supports/.test(m[2]) ? 'supported by a' : 'not covered'}`).join('\n')
   if (/You check a summary against/.test(sys)) return [...user.matchAll(/^Line (\d+): (.*)$/gm)].map(m => `Line ${m[1]}: ${/^Gout was the final/.test(m[2]) ? 'wrong, the source says septic arthritis' : 'ok'}`).join('\n')
   if (/file new facts into the right place/.test(sys)) return JSON.stringify({ additions: [{ passage: 2, page: 1, heading: 1 }, { passage: 1, page: 1, heading: 1 }, { passage: 90, page: 1, heading: 1 }] })
   if (/find disagreements/.test(sys)) { const n = +(user.match(/Passage (\d): Add acetazolamide/)?.[1] ?? 0); return JSON.stringify({ checks: [{ passage: 1, passage_says: 'x', note_says: 'nothing', conflict: true }, { passage: n, passage_says: '500 mg', note_says: '250 mg', conflict: true }] }) }
   if (/PubMed search/.test(sys)) return JSON.stringify({ query: 'heart failure diuretics' })
-  if (/You teach a first-year/.test(sys)) return /Sources:/.test(user) ? '## The short version\n\nRemove fluid early [1]. A trial supports higher doses [2] [7].\n\n## Traps\n\n- Stopping diuretics for a small creatinine rise' : '## The short version\n\nTaught from general knowledge.'
+  if (/You teach a first-year/.test(sys)) return /Sources:/.test(user) ? '## The short version\n\nLoop diuretics relieve congestion early [1]. A trial supports higher doses [2] [7].\n\n## Traps\n\n- Stopping diuretics for a small creatinine rise' : '## The short version\n\nTaught from general knowledge.'
   if (/personal page on one organ system/.test(sys)) return '## Heart failure\n\n- Loop diuretics relieve congestion [1].'
   return /Answer only from/.test(sys) ? 'Use a **loop diuretic** to relieve congestion [1].\n\n- Check potassium and creatinine every day [1, 9]' : 'This is well established, but check a current guideline.'
 }
@@ -55,6 +61,10 @@ const GUIDES: Record<string, object> = { 901: guide('901', '2026 ESC Guidelines 
 const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10).replaceAll('-', '/') + ' 00:00'
 Object.assign(GUIDES, { 911: guide('911', 'ACG Clinical Guideline: Management of Acute Pancreatitis.', ago(3)), 912: guide('912', '2026 AHA/ACC Guideline for the Management of Heart Failure: A Report of the American Heart Association.', ago(20)), 913: guide('913', '2026 Heart Failure Guideline-at-a-Glance.', ago(20), ['Journal Article']), 914: guide('914', 'Expression of Concern: 2026 AHA/ACC Guideline for the Management of Heart Failure: A Report of the American Heart Association.', ago(8), ['Expression of Concern']), 915: guide('915', 'Treatment of Ovarian Cancer: ASCO Guideline.', ago(30)), 916: guide('916', '2026 KDIGO Clinical Practice Guideline for Lupus Nephritis.', ago(300)) })
 ;(GUIDES[913] as any).source = 'J Am Coll Cardiol'
+const official: Record<string, string> = {
+  901: paper('901', '2026 ESC Guidelines for the management of heart failure.', 'Practice Guideline').replace(/<Abstract>[\s\S]*<\/Abstract>/, '<Abstract><AbstractText>Loop diuretics are recommended to relieve congestion in acute heart failure. Potassium and creatinine should be checked every day during diuresis. Natriuretic peptides should be measured when the diagnosis is uncertain.</AbstractText></Abstract>'),
+  903: paper('903', '2022 AHA/ACC/HFSA Guideline for the Management of Heart Failure.', 'Practice Guideline').replace(/<Abstract>[\s\S]*<\/Abstract>/, ''),
+}
 const invented = (id: string) => paper(id, `Topic ${id}: A Review.`, 'Review').replace('J Samp', 'JAMA')
 export const start = (many = false) => new Promise<{ url: string; sent: () => string[]; stop: () => void }>(ok => {
   const from = requests.length, named = new Map<string, string>()
@@ -66,7 +76,7 @@ export const start = (many = false) => new Promise<{ url: string; sent: () => st
       if (req.url!.endsWith('/esearch.fcgi') && /universal definition/.test(new URLSearchParams(body).get('term') ?? '')) { requests.push({ url: req.url!, body }); return res.end(JSON.stringify({ esearchresult: { idlist: /heart failure/.test(new URLSearchParams(body).get('term')!) ? ['901', '902', '903'] : [] } })) }
       if (req.url!.endsWith('/esummary.fcgi')) { requests.push({ url: req.url!, body }); return res.end(JSON.stringify({ result: Object.fromEntries((new URLSearchParams(body).get('id') ?? '').split(',').map(id => [id, GUIDES[id] ?? { uid: id, title: 'An article', source: 'J Samp', pubtype: ['Journal Article'], sortpubdate: '2025/06/01 00:00', epubdate: '' }])) })) }
       if (req.url!.endsWith('/esearch.fcgi')) { requests.push({ url: req.url!, body }); const term = new URLSearchParams(body).get('term') ?? '', topic = many && /last 12 years/.test(term) && /Engl/.test(term) ? term.match(/^\(([^()]*)\)/)![1].replace(/\[(ti|majr)\]/g, '').replace(/ AND /g, ' ') : ''; if (topic) { const id = String(5000 + [...topic].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 90000, 7)); named.set(id, topic); return res.end(JSON.stringify({ esearchresult: { idlist: [id] } })) } return res.end(JSON.stringify({ esearchresult: { idlist: /nothing/.test(body) || (/rare/.test(body) && /Engl/.test(body)) ? [] : ['111', '222'] } })) }
-      if (req.url!.endsWith('/efetch.fcgi')) { requests.push({ url: req.url!, body }); const id = new URLSearchParams(body).get('id') ?? ''; return res.end(body.includes('db=pmc') ? FULL : named.has(id) ? `<PubmedArticleSet>${invented(id).replace(`Topic ${id}`, named.get(id)!)}</PubmedArticleSet>` : PAPERS) }
+      if (req.url!.endsWith('/efetch.fcgi')) { requests.push({ url: req.url!, body }); const id = new URLSearchParams(body).get('id') ?? ''; return res.end(body.includes('db=pmc') ? FULL : official[id] ? `<PubmedArticleSet>${official[id]}</PubmedArticleSet>` : GUIDES[id] ? `<PubmedArticleSet>${paper(id, (GUIDES[id] as { title: string }).title, 'Practice Guideline')}</PubmedArticleSet>` : named.has(id) ? `<PubmedArticleSet>${invented(id).replace(`Topic ${id}`, named.get(id)!)}</PubmedArticleSet>` : PAPERS) }
       requests.push({ url: req.url!, auth: req.headers.authorization, body })
       if (req.headers.authorization !== 'Bearer good-key') { res.writeHead(401, { 'content-type': 'application/json' }); return res.end('{"error":{"message":"bad key"}}') }
       if (req.url!.endsWith('/models')) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ object: 'list', data: [{ id: 'fake-large', object: 'model' }, { id: 'fake-small', object: 'model' }] })) }

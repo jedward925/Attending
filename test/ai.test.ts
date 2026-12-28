@@ -1,4 +1,4 @@
-import { conditionOf, guidelineFrom, guidelineOf, newer } from '../core/guidelines.ts'
+import { conditionOf, conditionsOf, guidelineFrom, guidelineOf, newer } from '../core/guidelines.ts'
 import { monday, watchFrom } from '../core/watch.ts'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { Core } from '../core/core.ts'
 import { linesOf, Tasks } from '../core/ai/tasks.ts'
-import { chunk, proof, quoted } from '../core/ai/text.ts'
+import { chunk, plainMath, proof, quoted } from '../core/ai/text.ts'
 import { LocalModel } from '../core/ai/local.ts'
 import { checkBase, listModels, parseJson, parseList, remote, runaway, type Request } from '../core/ai/providers.ts'
 import { parseFull, parsePapers, fits, PubMed } from '../core/pubmed.ts'
@@ -15,6 +15,7 @@ import { body, sentences } from '../core/paper.ts'
 import { check, printed, recapFrom, withPrinted } from '../core/ai/fill.ts'
 import { general, offTopic, passed, worth } from '../core/ai/teach.ts'
 import { studyOf } from '../core/studies.ts'
+import { sayCheck, teachable } from '../core/ai/current.ts'
 import { answerParts } from '../core/ai/answer.ts'
 
 let dir: string, core: Core, fake: Awaited<ReturnType<typeof start>>, tasks: Tasks
@@ -56,7 +57,7 @@ test('long text is split without losing any of it', () => {
 test('drafted cards wait for approval and unsupported ones are dropped', async () => {
   const id = entry()
   const r = await tasks.draft({ itemId: id, count: 5, level: 2, deckId: 1 }, signal, () => {})
-  expect(r).toEqual({ made: 2, dropped: 3 })
+  expect(r).toMatchObject({ made: 2, dropped: 3, outdated: [] })
   const d = core.api.drafts()
   expect(d.map(x => [x.type, x.status, x.systems[0], x.itemTitle])).toEqual([['cloze', 'draft', 'cardiovascular', 'Acute heart failure'], ['basic', 'draft', 'cardiovascular', 'Acute heart failure']])
   expect(core.cards.study({}).next).toBeNull()
@@ -150,12 +151,71 @@ test('a paper is saved once with its full text and shows up in answers', async (
 test('lessons join the library and PubMed, and still work offline', async () => {
   entry()
   const l = await tasks.lesson({ topic: 'Heart failure congestion', pubmed: true, level: 2 }, signal, () => {}, () => {})
-  expect(l.sources.map(s => s.kind)).toEqual(['item', 'paper', 'paper'])
-  expect(l.sources.map(s => s.n)).toEqual([1, 2, 3])
+  expect(l.sources.map(s => s.kind)).toEqual(['paper', 'item', 'paper', 'paper']); expect(l.sources[0]).toMatchObject({ ref: 901, where: 'official guideline, ESC, August 2026' })
+  expect(l.sources.map(s => s.n)).toEqual([1, 2, 3, 4])
   expect(l.text).not.toContain('[7]')
   const cut = new Tasks(() => core, r => remote('custom', 'good-key', fake.url, 'fake-large', r), new PubMed('http://127.0.0.1:9'))
   const off = await cut.lesson({ topic: 'Heart failure congestion', pubmed: true, level: 2 }, signal, () => {}, () => {})
   expect(off.offline).toMatch(/could not be reached/); expect(off.sources.length).toBe(1)
+})
+test('a lesson checks the newest guidelines first, and says what it could not read', async () => {
+  const stages: string[] = [], l = await tasks.lesson({ topic: 'Heart failure', pubmed: false, level: 2 }, signal, () => {}, t => stages.push(t))
+  expect(stages[0]).toBe('Checking the newest guidelines'); expect(l.check).toMatchObject({ state: 'found', topic: 'heart failure' })
+  expect(l.check.guides.map(g => [g.org, g.read])).toEqual([['ESC', 'summary'], ['ACC, AHA, HFSA', 'closed']])
+  const sys = seen.find(r => /You teach a first-year/.test(r.system))!.system; expect(sys).toContain('Source 1 is the newest official guideline'); expect(sys).toMatch(/you cannot read them: 2022 AHA\/ACC\/HFSA Guideline/)
+  expect(sayCheck(l.check)).toMatch(/2026 ESC Guidelines.*Only its short summary.*2022 AHA.*not free to read/)
+  expect(fake.sent().filter(x => /fcgi/.test(x)).join(' ')).not.toMatch(/congestion/)
+  expect((await tasks.lesson({ topic: 'How to read a journal', pubmed: false, level: 2 }, signal, () => {}, () => {})).check.state).toBe('topic')
+  const down = await new Tasks(() => new Core(mkdtempSync(join(dir, 'x-'))), r => remote('custom', 'good-key', fake.url, 'fake-large', r), new PubMed('http://127.0.0.1:9')).lesson({ topic: 'Heart failure', pubmed: false, level: 2 }, signal, () => {}, () => {})
+  expect(down.check.state).toBe('failed'); expect(sayCheck(down.check)).toMatch(/could not be checked/); expect(down.text).not.toBe('')
+})
+test('a guideline saved with its text is read from the library, and never from my notes on it', async () => {
+  core.library.create('article', { title: '2026 ESC Guidelines for the management of heart failure', source: { pmid: '901' }, sections: [{ key: 'notes', label: 'Notes', html: '<p>My own private remark.</p>' }, { key: 'fulltext', label: 'Full text', html: `<p>${'Loop diuretics are recommended in heart failure with congestion. '.repeat(90)}</p>` }] })
+  const l = await tasks.lesson({ topic: 'Heart failure', pubmed: false, level: 2 }, signal, () => {}, () => {})
+  expect(l.check.guides[0]).toMatchObject({ pmid: '901', read: 'library' }); expect(l.sources[0]).toMatchObject({ kind: 'item', where: 'official guideline, ESC, August 2026' }); expect(l.sources[0].text).toContain('recommended in heart failure'); expect(l.sources[0].text).not.toContain('private remark')
+})
+test('drafted cards are compared with the newest guideline, and outdated ones are left out', async () => {
+  const id = entry(), first = await tasks.draft({ itemId: id, count: 5, level: 2, deckId: 1 }, signal, () => {}), d = core.api.drafts().map(x => JSON.parse(x.guide))
+  expect(first.made).toBe(2); expect(d.map(x => x.verdict)).toEqual(['same', 'silent']); expect(d[0]).toMatchObject({ state: 'found', by: '901', says: 'Loop diuretics are recommended to relieve congestion in acute heart failure.' })
+  const kept = core.api.drafts()[0]; core.api.saveNote({ id: kept.id, type: kept.type, fields: { ...kept.fields, text: '<p>In heart failure, {{c1::rest}} helps.</p>' }, deckId: 1 }); expect(core.api.drafts()[0].guide).toBe('')
+  core.api.deleteNotes(core.api.drafts().map(x => x.id))
+  const says = 'Potassium and creatinine should be checked every day during diuresis.'
+  const strict = new Tasks(() => core, r => /compare flash cards/i.test(r.system) ? Promise.resolve(JSON.stringify({ checks: [{ card: 1, card_says: 'x', guideline_says: 'nothing', conflict: true }, { card: 2, card_says: 'x', guideline_says: says, conflict: true }] })) : remote('custom', 'good-key', fake.url, 'fake-large', r), new PubMed(fake.url))
+  const r = await strict.draft({ itemId: id, count: 5, level: 2, deckId: 1 }, signal, () => {})
+  expect(r.made).toBe(1); expect(r.outdated).toMatchObject([{ answer: 'Potassium and creatinine', says, guide: { pmid: '901' } }])
+  core.api.deleteNotes(core.api.drafts().map(x => x.id)); const lost = new Tasks(() => core, r => /compare flash cards/i.test(r.system) ? Promise.reject(new Error('lost its way')) : remote('custom', 'good-key', fake.url, 'fake-large', r), new PubMed(fake.url))
+  expect((await lost.draft({ itemId: id, count: 5, level: 2, deckId: 1 }, signal, () => {})).made).toBe(2); expect(core.api.drafts().map(x => JSON.parse(x.guide).state)).toEqual(['failed', 'failed'])
+  core.api.deleteNotes(core.api.drafts().map(x => x.id)); core.db.run('delete from guidance')
+  const cut = new Tasks(() => core, r => remote('custom', 'good-key', fake.url, 'fake-large', r), new PubMed('http://127.0.0.1:9')); await cut.draft({ itemId: id, count: 5, level: 2, deckId: 1 }, signal, () => {})
+  expect(core.api.drafts().map(x => JSON.parse(x.guide).state)).toEqual(['failed', 'failed'])
+})
+test('a lesson keeps a source number only where the source makes the point, and drops what the guideline contradicts', async () => {
+  const wrote = `## The short version\n1. **First step:** Loop diuretics are recommended to relieve congestion in heart failure [1]. The D-dimer rules out a clot in most patients [1].\n- Potassium should be checked once a week during diuresis [1].\n\n## Check yourself\n1. How often is potassium checked during diuresis?\n\n***\n\n**Sources:**\n[1] 2026 ESC Guidelines`, says = 'Potassium and creatinine should be checked every day during diuresis.'
+  let settled = 'Pair 1: clash, once a week against every day'
+  const t = new Tasks(() => core, async r => /You teach a first-year/.test(r.system) ? wrote : /You check a medical lesson/.test(r.system) ? r.prompt.replace(/^Point (\d+): (.*)$/gm, (_, n, t) => `**Point ${n}:** ${/Loop/.test(t) ? 'supported by a' : /Potassium/.test(t) ? 'contradicted by a' : 'not covered'}`) : /could follow both/.test(r.system) ? settled : JSON.stringify({ checks: [{ card: 1, card_says: 'once a week', guideline_says: says, conflict: true }] }), new PubMed(fake.url))
+  const l = await t.lesson({ topic: 'Heart failure', pubmed: false, level: 2 }, signal, () => {}, () => {})
+  expect(l.text).toBe('## The short version\n1. **First step:** Loop diuretics are recommended to relieve congestion in heart failure [1]. The D-dimer rules out a clot in most patients.\n\n## Check yourself\n1. How often is potassium checked during diuresis?')
+  expect(l.backed).toEqual({ 901: 1 }); expect(l.outdated).toMatchObject([{ front: 'Potassium should be checked once a week during diuresis.', says, guide: { pmid: '901' } }])
+  settled = 'Pair 1: fine, both can be true'; const calm = await t.lesson({ topic: 'Heart failure', pubmed: false, level: 2 }, signal, () => {}, () => {}); expect(calm.outdated).toEqual([]); expect(calm.text).toContain('- Potassium should be checked once a week during diuresis.')
+  const mute = await new Tasks(() => core, async r => { if (/You teach a first-year/.test(r.system)) return wrote; throw new Error('no') }, new PubMed(fake.url)).lesson({ topic: 'Heart failure', pubmed: false, level: 2 }, signal, () => {}, () => {})
+  expect(mute.text).not.toMatch(/\[1\]/); expect(mute.backed).toEqual({})
+})
+test('a guideline summary that only says how it was made is not used as a source', () => {
+  expect(teachable('A comprehensive literature search was conducted from July 2023 to April 2024. The panel formulated recommendations on selected strategies. This document updates earlier guidelines.')).toBe('')
+  expect(teachable('A systematic review was done. Colchicine is first-line treatment for a gout flare. Allopurinol should be started at 100 mg daily or less and raised until the serum urate is below 6 mg per deciliter. Prophylaxis should continue for three to six months.')).toMatch(/^Colchicine/)
+})
+test('math signs from the model are shown as plain signs, and prices are left alone', () => {
+  expect(plainMath('CKD (stage $\\ge$ 3), urate $> 9$ mg/dL, $\\text{SpO}_2$ low, and 3 $\\times$ the limit')).toBe('CKD (stage ≥ 3), urate > 9 mg/dL, SpO2 low, and 3 × the limit')
+  expect(plainMath('It costs $20 or $30.')).toBe('It costs $20 or $30.')
+})
+test('societies that endorsed a guideline do not hide it', () => {
+  expect(guidelineOf('International Association of Pancreatology Revised Guidelines on Acute Pancreatitis 2025: Supported and Endorsed by the American Pancreatic Association and Japan Pancreas Society', ['Practice Guideline'], 'Pancreatology')).toBe('IAP')
+  expect(guidelineOf('Association of adherence with the ACG guideline on acute pancreatitis', ['Practice Guideline'])).toBe('')
+})
+test('every disease a topic names is found once', () => {
+  const names = (t: string) => conditionsOf(t).map(c => c.name)
+  expect(names('Acute kidney injury in cirrhosis')).toEqual(['acute kidney injury', 'cirrhosis']); expect(names('Heart failure: heart failure with atrial fibrillation')).toEqual(['heart failure', 'atrial fibrillation'])
+  expect(names('Pulmonary hypertension')).toEqual(['pulmonary hypertension']); expect(names('Reading a chart')).toEqual([])
 })
 test('a second-brain page knows when it is out of date', async () => {
   entry()

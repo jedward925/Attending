@@ -34,3 +34,5 @@ export function proof(answer: string, whole: string, quote: string, source: stri
   const best = source.replace(/\s+/g, ' ').split(/(?<=[.!?;])\s+(?=[A-Z0-9("])/).filter(t => t.length > 11 && t.length < 600 && fit(t) && backs(t)).map(t => ({ t, s: share(all, t) + share(key, t) - t.length / 1500 })).sort((a, b) => b.s - a.s)[0]
   return best?.t.trim() ?? ''
 }
+const SIGNS: Record<string, string> = { ge: '≥', geq: '≥', le: '≤', leq: '≤', pm: '±', times: '×', rightarrow: '→', to: '→', approx: '≈', uparrow: '↑', downarrow: '↓', alpha: 'α', beta: 'β', gamma: 'γ', mu: 'µ', circ: '°', degree: '°' }
+export const plainMath = (t: string) => t.replace(/\$([^$\n]{1,60})\$/g, (m, x: string) => /\\[a-z]|[<>=^_≥≤]/i.test(x) ? x.replace(/\\(?:text|mathrm)\{([^}]*)\}/g, '$1').replace(/\\([a-z]+)/gi, (w, k: string) => SIGNS[k] ?? w).replace(/[_^]\{?([^{}\s]+)\}?/g, '$1').trim() : m)

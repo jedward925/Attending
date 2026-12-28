@@ -4,6 +4,7 @@ import type { Settings } from '../core/core.ts'
 import type { Addition, Scan, Suggested } from '../core/ai/tasks.ts'
 import { answerParts, type AnswerPart } from '../core/ai/answer.ts'
 import type { Web } from '../electron/oe.ts'
+import { CardChecked, LeftOut } from './guidance.tsx'
 import { ai, api, attempt, go, native, refresh, toast } from './api.ts'
 import { Gate, hear, jobId, keep, store, useAi } from './ai.tsx'
 import { CardFace } from './cardview.tsx'
@@ -78,6 +79,7 @@ function Panel({ settings, change, onCard }: { settings: Settings; change: (s: P
         {r.targets.length > 0 && rest.length > 0 && <details><summary>Other parts of the answer</summary>{rest.map(i => <Add key={i} n={i} scan={r} />)}</details>}
         <h3>{r.cards.length ? plural(r.cards.length, 'flash card') : 'Flash cards'}</h3>
         {!r.cards.length && <p className="quiet">No cards passed the source check.</p>}
+        {r.outdated.length > 0 && <LeftOut list={r.outdated} />}
         {r.cards.map((c, i) => <Card key={i} n={i} c={c} scan={r} onCard={onCard} />)}</>}
     </aside>
   )
@@ -125,6 +127,7 @@ function Card({ n, c, scan, onCard }: { n: number; c: Suggested; scan: Scan; onC
   const add = async () => { const r = await attempt(async () => { const decks = await api.decks(); return api.saveNote({ type: c.type, fields: c.fields, deckId: decks[0].id, ...extra }) }); if (r) { did(key, 'added'); refresh(); toast('Card added', { label: 'Edit', run: () => onCard({ id: r.id }) }) } }
   return (
     <div className="pick"><CardFace note={{ type: c.type, fields: c.fields }} ord={c.type === 'cloze' ? 1 : 0} answer /><blockquote className="quote small">{c.quote}</blockquote>
+      {!state && c.guide && <CardChecked check={c.guide} />}
       {!state && from >= 0 && scan.differs.includes(from) && <Yours scan={scan} n={from} />}
       {state ? <span className="quiet"><Check size={14} />{state === 'added' ? 'Added to your cards' : 'Opened in the card editor'}</span> : <div className="row"><button onClick={add}><Plus size={15} />Add card</button><button onClick={() => { did(key, 'editing'); onCard({ type: c.type, fields: c.fields, ...extra }) }}><Pencil size={14} />Edit first</button></div>}
     </div>

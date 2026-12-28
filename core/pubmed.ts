@@ -54,13 +54,14 @@ export class PubMed {
   private last = 0
   private gap: number
   constructor(private base = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils') { this.gap = base.startsWith('http://127.0.0.1') ? 0 : 380 }
-  private async get(tool: string, q: Record<string, string>, signal?: AbortSignal): Promise<string> {
+  private async get(tool: string, q: Record<string, string>, signal?: AbortSignal, again = 2): Promise<string> {
     const wait = this.last + this.gap - Date.now()
     this.last = Math.max(Date.now(), this.last + this.gap)
     if (wait > 0) await new Promise(r => setTimeout(r, wait))
     const limit = AbortSignal.timeout(20000)
     try {
       const r = await fetch(`${this.base}/${tool}.fcgi`, { method: 'POST', body: new URLSearchParams({ tool: 'attending', ...q }), signal: signal ? AbortSignal.any([signal, limit]) : limit })
+      if (r.status === 429 && again) { await new Promise(ok => setTimeout(ok, 1200)); return await this.get(tool, q, signal, again - 1) }
       if (!r.ok) throw new Error(`PubMed is not answering right now (${r.status}). Try again in a moment.`)
       return await r.text()
     } catch (e) {
@@ -130,7 +131,7 @@ export class PubMed {
     if (!/^\d+$/.test(pmid)) throw new Error('That is not a PubMed ID.')
     const have = this.known.get(pmid)
     if (have) return have
-    const p = parsePapers(await this.get('efetch', { db: 'pubmed', retmode: 'xml', id: pmid }))[0]
+    const p = parsePapers(await this.get('efetch', { db: 'pubmed', retmode: 'xml', id: pmid })).find(x => x.pmid === pmid)
     if (!p) throw new Error('PubMed has no article with that ID.')
     return p
   }
@@ -140,5 +141,5 @@ export class PubMed {
     for (let i = 0; i < ids.length; i += 100) out.push(...parsePapers(await this.get('efetch', { db: 'pubmed', retmode: 'xml', id: ids.slice(i, i + 100).join(',') })))
     return out
   }
-  async full(p: Paper): Promise<string> { return /^PMC\d+$/.test(p.pmcid) ? parseFull(await this.get('efetch', { db: 'pmc', retmode: 'xml', id: p.pmcid.slice(3) })) : '' }
+  async full(p: Paper, signal?: AbortSignal): Promise<string> { return /^PMC\d+$/.test(p.pmcid) ? parseFull(await this.get('efetch', { db: 'pmc', retmode: 'xml', id: p.pmcid.slice(3) }, signal)) : '' }
 }

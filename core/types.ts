@@ -32,7 +32,7 @@ export interface Counts { fresh: number; learning: number; review: number }
 
 export interface Note {
   id: number; type: NoteType; fields: Record<string, string>; tags: string[]; specialty: string; systems: string[]
-  status: 'active' | 'draft'; item_id: number | null; quote: string; created: number; modified: number
+  status: 'active' | 'draft'; item_id: number | null; quote: string; guide: string; created: number; modified: number
 }
 export interface Card {
   id: number; note_id: number; ord: number; deck_id: number; state: CardState; due_at: number; due_day: number

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import electron from 'electron'
-import { ANSWER, CASE, start } from './fake-model.ts'
+import { ANSWER, CASE, mood, start } from './fake-model.ts'
 
 const part = process.argv[2] ?? 'core'
 const dir = mkdtempSync(join(tmpdir(), 'attending-e2e-'))
@@ -203,8 +203,8 @@ try {
     await p.evaluate(i => { location.hash = '#/item/' + i }, id)
     await btn('Draft cards').click(); await p.getByLabel(/How many/).waitFor(); await shot('26-draft'); await p.getByRole('dialog').getByRole('button', { name: 'Draft cards' }).click()
     await p.locator('.toasts').getByRole('button', { name: 'Review' }).click()
-    await p.getByText('Draft 1 of 2').waitFor(); await shot('27-approve')
-    await p.keyboard.press('a'); await p.getByText('Draft 1 of 1').waitFor()
+    await p.getByText('Draft 1 of 2').waitFor(); await p.getByText('No disagreement was found with').waitFor(); await shot('27-approve')
+    await p.keyboard.press('a'); await p.getByText('Draft 1 of 1').waitFor(); await p.getByText('Nothing on this point was found').waitFor(); await shot('28-not-covered')
     await p.keyboard.press('x'); await p.getByRole('heading', { name: 'No drafts waiting' }).waitFor()
     assert.equal((await call('browse', `item:${id}`)).value.total, 1)
   })
@@ -269,8 +269,9 @@ try {
   await step('learn a topic with PubMed and keep it', async () => {
     await p.locator('.rail').getByRole('button', { name: 'Learn' }).click(); await shot('40-learn')
     await p.getByLabel('What do you want to learn?').fill('Heart failure congestion'); await p.keyboard.press('Enter')
-    await p.locator('.passages').waitFor(); await p.locator('.passages summary', { hasText: 'High-dose' }).click(); await p.locator('.passages details[open]').getByRole('button', { name: 'Add to library' }).click(); await p.getByText('Article saved to your library').waitFor(); await shot('41-lesson')
-    await btn('Save to library').click(); await p.locator('.ProseMirror a', { hasText: 'heart failure' }).first().waitFor()
+    await p.locator('.passages').waitFor(); const g = p.locator('.banner'); await g.getByText('Checked against the newest guidelines on heart failure').waitFor(); assert.equal(await g.locator('li').count(), 2); await g.getByText(/Only its short summary/).waitFor(); await g.getByText(/not free to read/).waitFor(); await shot('41-guidelines')
+    await p.locator('.passages summary', { hasText: 'High-dose' }).click(); await p.locator('.passages details[open]').getByRole('button', { name: 'Add to library' }).click(); await p.getByText('Article saved to your library').waitFor(); await shot('41-lesson')
+    await btn('Save to library').click(); await p.locator('.ProseMirror a', { hasText: 'heart failure' }).first().waitFor(); await p.locator('.ProseMirror h3', { hasText: 'Guideline check' }).waitFor()
   })
   await step('find an article and read it offline', async () => {
     await p.locator('.rail').getByRole('button', { name: 'Library' }).click(); await btn('Find articles').click()
@@ -278,6 +279,11 @@ try {
     await p.locator('.papers summary', { hasText: 'High-dose' }).click(); await shot('42-papers')
     await p.locator('.papers details[open]').getByRole('button', { name: 'Add to library' }).click(); await p.getByText(/Already in your library|full text/).first().waitFor()
     await p.locator('.papers details[open]').getByRole('button', { name: 'Open in library' }).click(); await p.getByText('We gave diuretics').waitFor()
+  })
+  await step('an outdated card is left out and the guideline sentence is shown', async () => {
+    const id = (await call('createItem', 'article', { title: 'Heart failure: Old Advice', source: { year: '2020' }, sections: [{ key: 'notes', label: 'Notes', html: '<p>Loop diuretics relieve congestion in acute heart failure. Check potassium and creatinine every day.</p>' }] })).value; await p.evaluate(i => { location.hash = '#/item/' + i }, id)
+    mood.old = true; await btn('Draft cards').click(); await p.getByRole('dialog').getByRole('button', { name: 'Draft cards' }).click(); await p.getByText(/left out because a newer guideline differs/).waitFor(); mood.old = false
+    await p.locator('.toasts').getByRole('button', { name: 'Review' }).click(); await p.locator('.leftout summary').click(); await p.locator('.leftout blockquote', { hasText: 'every day during diuresis' }).first().waitFor(); await shot('46-left-out'); await p.emulateMedia({ colorScheme: 'dark' }); await shot('47-left-out-dark'); await p.emulateMedia({ colorScheme: 'light' }); await call('trashItem', id, true)
   })
   await step('an opened article says when a newer guideline exists', async () => {
     const id = (await call('createItem', 'article', { title: 'Heart failure: A Review', source: { year: '2022', journal: 'JAMA' } })).value; await p.evaluate(i => { location.hash = '#/item/' + i }, id)

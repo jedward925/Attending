@@ -12,7 +12,7 @@ const LEARN_AHEAD = 20 * 60000
 
 export interface NoteInput {
   id?: number; type: NoteType; fields: Record<string, string>; tags?: string[]; systems?: string[]; specialty?: string
-  deckId: number; itemId?: number | null; quote?: string; status?: 'active' | 'draft'; auto?: boolean
+  deckId: number; itemId?: number | null; quote?: string; guide?: string; status?: 'active' | 'draft'; auto?: boolean
 }
 
 export class Cards {
@@ -111,8 +111,8 @@ export class Cards {
     const out = this.track(i.id ? 'Edit card' : 'Add card', i.id ? [i.id] : [], u => {
       let id = i.id ?? 0
       const row = { type: i.type, fields: JSON.stringify(i.fields), tags: tagText(i.tags ?? []), specialty, modified: now }
-      if (id) this.db.run('update notes set type=?, fields=?, tags=?, specialty=?, modified=? where id=?', row.type, row.fields, row.tags, row.specialty, now, id)
-      else id = this.db.run('insert into notes(guid, type, fields, tags, specialty, status, item_id, quote, created, modified) values(?,?,?,?,?,?,?,?,?,?)', randomUUID(), row.type, row.fields, row.tags, row.specialty, i.status ?? 'active', i.itemId ?? null, i.quote ?? '', now, now)
+      if (id) this.db.run('update notes set guide=case when fields=? then guide else \'\' end, type=?, fields=?, tags=?, specialty=?, modified=? where id=?', row.fields, row.type, row.fields, row.tags, row.specialty, now, id)
+      else id = this.db.run('insert into notes(guid, type, fields, tags, specialty, status, item_id, quote, guide, created, modified) values(?,?,?,?,?,?,?,?,?,?,?)', randomUUID(), row.type, row.fields, row.tags, row.specialty, i.status ?? 'active', i.itemId ?? null, i.quote ?? '', i.guide ?? '', now, now)
       this.setSystems(id, systems)
       const want = this.ords(i.type, i.fields)
       const have = this.db.all('select id, ord from cards where note_id=?', id)

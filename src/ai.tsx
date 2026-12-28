@@ -3,6 +3,7 @@ import { marked } from 'marked'
 import { Download, Trash2 } from 'lucide-react'
 import type { Settings } from '../core/core.ts'
 import type { Passage } from '../core/ai/tasks.ts'
+import type { Outdated } from '../core/ai/current.ts'
 import type { LocalId } from '../core/ai/providers.ts'
 import { LEVELS, type Level } from '../core/ai/topics.ts'
 import type { AiEvent } from '../electron/ai.ts'
@@ -64,11 +65,12 @@ export function Answer({ text, onCite }: { text: string; onCite?: (n: number) =>
   return <div className="answer" onClick={e => { const n = (e.target as HTMLElement).dataset.cite; if (n) onCite?.(+n) }}><Html html={html} /></div>
 }
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-export async function keep(title: string, text: string, sources: Passage[], tags: string[]) {
+export async function keep(title: string, text: string, sources: Passage[], tags: string[], check = '') {
   const html = md(text), used = sources.filter(p => text.includes(`[${p.n}]`))
   const refs = used.length ? `<h3>Sources</h3>${used.map(p => { const name = esc(p.title), url = p.kind === 'item' ? `#/item/${p.ref}` : p.kind === 'paper' ? `https://pubmed.ncbi.nlm.nih.gov/${p.ref}/` : ''; return `<p>[${p.n}] ${url ? `<a href="${url}">${name}</a>` : name}${p.where ? `, ${esc(p.where)}` : ''}</p>` }).join('')}` : ''
+  const seen = check ? `<h3>Guideline check</h3><p>${esc(check)}</p>` : ''
   const g = await api.suggest(html.replace(/<[^>]+>/g, ' '), title)
-  const id = await api.createItem('note', { title: title.slice(0, 140), systems: g.systems, specialty: g.specialty, tags, sections: [{ key: 'notes', label: 'Notes', html: clean(html + refs) }] })
+  const id = await api.createItem('note', { title: title.slice(0, 140), systems: g.systems, specialty: g.specialty, tags, sections: [{ key: 'notes', label: 'Notes', html: clean(html + seen + refs) }] })
   refresh()
   return id
 }
@@ -81,15 +83,16 @@ export function Levels({ value, onChange }: { value: Level; onChange: (l: Level)
   return <div className="levels" role="radiogroup" aria-label="Difficulty">{LEVELS.map(l => <button key={l.id} role="radio" aria-checked={l.id === value} onClick={() => onChange(l.id)}><b>{l.name}</b><small>{l.blurb}</small></button>)}</div>
 }
 
-export const drafting = store<{ job: string; title: string; done: number; of: number }>({ job: '', title: '', done: 0, of: 1 })
+export const drafting = store<{ job: string; title: string; done: number; of: number; outdated: Outdated[] }>({ job: '', title: '', done: 0, of: 1, outdated: [] })
 hear(e => { if (e.kind === 'progress' && e.job === drafting.get().job) drafting.set({ done: e.done, of: e.of }) })
 async function startDraft(title: string, o: Parameters<typeof ai.draft>[1]) {
   const job = jobId('draft')
-  drafting.set({ job, title, done: 0, of: 1 })
+  drafting.set({ job, title, done: 0, of: 1, outdated: [] })
   const r = await attempt(ai.draft(job, o))
-  drafting.set({ job: '' })
+  drafting.set({ job: '', outdated: r?.outdated ?? [] })
   refresh()
-  if (r) r.made ? toast(`${plural(r.made, 'card')} drafted for you to check`, { label: 'Review', run: () => go('drafts') }) : toast('No cards passed the checks. Try the heavy model, or select a passage that teaches something general.')
+  const out = r?.outdated.length ?? 0
+  if (r) r.made || out ? toast(`${plural(r.made, 'card')} drafted for you to check${out ? `. ${out} left out because a newer guideline differs` : ''}`, { label: 'Review', run: () => go('drafts') }) : toast('No cards passed the checks. Try the heavy model, or select a passage that teaches something general.')
 }
 export function DraftDialog({ itemId, title, text, settings, change, onClose }: { itemId: number; title: string; text?: string; settings: Settings; change: (s: Partial<Settings>) => void; onClose: () => void }) {
   const s = useAi(), busy = drafting.use()
@@ -100,7 +103,7 @@ export function DraftDialog({ itemId, title, text, settings, change, onClose }: 
     <Dialog title="Draft cards for me" onClose={onClose} footer={s.ready && <><span className="grow quiet small">Nothing is studied until you approve it.</span><button onClick={onClose}>Cancel</button><button className="primary" disabled={!!busy.job} onClick={() => { startDraft(title, { itemId, text, count: n, focus: focus.trim() || undefined, level: settings.level, deckId: deck || decks[0].id }); onClose() }}>{busy.job ? 'Already drafting' : 'Draft cards'}</button></>}>
       <Gate settings={settings} change={change} />
       {s.ready && <>
-        {text ? <blockquote className="quote">{text.length > 320 ? text.slice(0, 320) + '…' : text}</blockquote> : <p>Reads <b>{title || 'this entry'}</b> and writes cards that teach the topic, never what happened in the case or a study’s statistics. Each card has to quote the sentence it came from.</p>}
+        {text ? <blockquote className="quote">{text.length > 320 ? text.slice(0, 320) + '…' : text}</blockquote> : <p>Reads <b>{title || 'this entry'}</b> and writes cards that teach the topic, never what happened in the case or a study’s statistics. Each card has to quote the sentence it came from, and is compared with the newest official guideline.</p>}
         <label className="opt"><span>How many, at most</span><input data-focus type="number" min={1} max={30} value={n} onChange={e => setN(Math.max(1, Math.min(30, +e.target.value || 1)))} /></label>
         {!text && <label className="opt tall"><span>Focus on<small>Optional, for example: treatment, or side effects</small></span><input value={focus} onChange={e => setFocus(e.target.value)} /></label>}
         <label className="opt"><span>Deck</span><select value={deck || decks[0].id} onChange={e => setDeck(+e.target.value)}>{decks.map(d => <option key={d.id} value={d.id}>{d.name.replaceAll('::', ' › ')}</option>)}</select></label>
