@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BarChart3, BookOpenCheck, CalendarDays, GraduationCap, Layers, Library, MessageCircleQuestion, Search, Settings as Gear, SquareStack, Table2, Waypoints } from 'lucide-react'
 import type { Settings } from '../core/core.ts'
-import { api, attempt, go, native, setToaster, useRoute, pending } from './api.ts'
+import { api, attempt, go, native, READER, setToaster, turn, useRoute, pending } from './api.ts'
+import { ReaderPage } from './desk.tsx'
 import { Dialog, KindIcon } from './ui.tsx'
 import { TodayPage } from './today.tsx'
 import { LibraryPage, NewEntry } from './library.tsx'
@@ -37,8 +38,8 @@ function App() {
   useEffect(() => {
     setToaster((m, act, bad) => { clearTimeout(timer.current); setNote(x => ({ m, act, bad, n: (x?.n ?? 0) + 1 })); timer.current = window.setTimeout(() => setNote(null), bad ? 9000 : 5000) })
     attempt(api.settings()).then(s => s && setSettings(s))
-    finishClips()
-    window.bridge.onMenu(c => { if (document.querySelector('dialog[open]')) return; if (c === 'settings') go('settings'); if (c === 'card') setDraft({}); if (c === 'entry') setEntry({}); if (c === 'search') setSearch(true) })
+    if (!READER) finishClips()
+    window.bridge.onMenu(c => { if (document.querySelector('dialog[open]')) return; if (c.startsWith('go:')) turn(c.slice(3)); if (c === 'settings') go('settings'); if (c === 'card') setDraft({}); if (c === 'entry') setEntry({}); if (c === 'search') setSearch(true) })
   }, [])
   useEffect(() => { clearTimeout(timer.current); setNote(x => x && (x.bad || x.act?.label === 'Undo' || x.act?.label === 'Edit') ? null : x) }, [path])
   useEffect(() => { document.documentElement.style.setProperty('--card-size', (settings?.textSize ?? 18) + 'px') }, [settings])
@@ -50,7 +51,7 @@ function App() {
   const grouping = { group: settings.group, setGroup: (group: 'system' | 'specialty') => change({ group }) }
   return (
     <>
-      <aside className="rail"><div className="brand">Attending</div>
+      {page === 'reader' ? <ReaderPage key={path} id={+arg} q={q} onCard={edit} settings={settings} change={change} /> : <><aside className="rail"><div className="brand">Attending</div>
         <button className="find" onClick={() => setSearch(true)}><Search size={15} />Search<kbd>⌘K</kbd></button>
         <nav aria-label="Main">{NAV.map(([id, n, I]) => <button key={id} aria-current={here === id ? 'page' : undefined} onClick={() => go(id)}><I size={18} strokeWidth={1.75} />{n}</button>)}</nav>
         <button className="bottom" aria-current={here === 'settings' ? 'page' : undefined} onClick={() => go('settings')}><Gear size={18} strokeWidth={1.75} />Settings</button></aside>
@@ -60,7 +61,7 @@ function App() {
             : page === 'ask' ? <AskPage settings={settings} change={change} onCard={edit} /> : page === 'learn' ? <LearnPage settings={settings} change={change} onCard={edit} /> : page === 'brain' ? <BrainPage system={arg ?? ''} settings={settings} change={change} onCard={edit} />
             : page === 'review' ? <ReviewPage q={q} /> : page === 'reading' ? <ReadingPage /> : page === 'drafts' ? <DraftsPage onCard={edit} />
             : page === 'progress' ? <StatsPage /> : page === 'settings' ? <SettingsPage settings={settings} change={change} reload={() => api.settings().then(setSettings)} /> : <TodayPage {...grouping} onNew={() => setEntry({})} onCard={() => setDraft({})} />}
-      </div>
+      </div></>}
       {draft && <NoteForm key={draft.markId ?? 0} draft={draft} onClose={() => setDraft(null)} />}
       {entry && <NewEntry preset={entry} onClose={() => setEntry(null)} />}
       {search && <Find onClose={() => setSearch(false)} onCard={id => { setSearch(false); edit({ id }) }} />}

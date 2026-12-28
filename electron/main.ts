@@ -1,9 +1,11 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, protocol, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, protocol, screen, shell } from 'electron'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, extname, join, normalize } from 'node:path'
 import { Core } from '../core/core.ts'
 import { createAi, type AiEvent } from './ai.ts'
 import { createWeb } from './oe.ts'
+import { createDesk } from './desk.ts'
+import type { Box } from '../core/screens.ts'
 import { chromeSetup, fromChrome, helper, inboxOf } from './chrome.ts'
 
 const HIDDEN = process.env.ATTENDING_HIDDEN === '1'
@@ -25,7 +27,8 @@ const visit = (url: string) => { if (HIDDEN) console.log('would open', url.slice
 let core: Core
 let ai: ReturnType<typeof createAi>
 let win: BrowserWindow | null = null
-const send = (e: AiEvent) => { if (win && !win.isDestroyed()) win.webContents.send('ai', e) }
+const send = (e: AiEvent) => { for (const w of [win, e.kind === 'web' || e.kind === 'clipped' ? null : desk.window()]) if (w && !w.isDestroyed()) w.webContents.send('ai', e) }
+const desk = createDesk(() => win, frame, HIDDEN, reader => send({ kind: 'reader', reader }))
 const web = createWeb(() => win, HIDDEN, visit, state => send({ kind: 'web', web: state }))
 
 function serve(request: Request): Response {
@@ -39,26 +42,32 @@ function serve(request: Request): Response {
   return new Response(new Uint8Array(readFileSync(file)), { headers: { 'content-type': TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream', 'x-content-type-options': 'nosniff', ...(extname(file) === '.svg' ? { 'content-security-policy': "script-src 'none'" } : {}) } })
 }
 
-function openWindow() {
-  win = new BrowserWindow({
-    width: 1280, height: 860, minWidth: 860, minHeight: 600, show: false, title: 'Attending', titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 18 },
+function frame(path: string, at: Partial<Box>) {
+  const w = new BrowserWindow({
+    width: 1280, height: 860, ...at, minWidth: path ? 480 : 860, minHeight: path ? 400 : 600, show: false, title: 'Attending', titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 18 },
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#101514' : '#ffffff',
     webPreferences: { preload: join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: !HIDDEN },
   })
-  win.once('ready-to-show', () => { if (!HIDDEN) win?.show() })
-  win.on('closed', () => { web.drop(); win = null })
-  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) visit(url); return { action: 'deny' } })
-  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(ORIGIN + '/')) { e.preventDefault(); if (/^https?:/i.test(url)) visit(url) } })
-  win.webContents.session.setPermissionRequestHandler((_, permission, ok) => ok(permission === 'clipboard-sanitized-write'))
-  win.webContents.on('context-menu', (_, p) => {
+  w.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) visit(url); return { action: 'deny' } })
+  w.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(ORIGIN + '/')) { e.preventDefault(); if (/^https?:/i.test(url)) visit(url) } })
+  w.webContents.session.setPermissionRequestHandler((_, permission, ok) => ok(permission === 'clipboard-sanitized-write'))
+  w.webContents.on('context-menu', (_, p) => {
     const items: Electron.MenuItemConstructorOptions[] = [
-      ...p.dictionarySuggestions.map(s => ({ label: s, click: () => win?.webContents.replaceMisspelling(s) })),
-      ...(p.misspelledWord ? [{ label: 'Add to dictionary', click: () => win?.webContents.session.addWordToSpellCheckerDictionary(p.misspelledWord) }, { type: 'separator' as const }] : []),
+      ...p.dictionarySuggestions.map(s => ({ label: s, click: () => w.webContents.replaceMisspelling(s) })),
+      ...(p.misspelledWord ? [{ label: 'Add to dictionary', click: () => w.webContents.session.addWordToSpellCheckerDictionary(p.misspelledWord) }, { type: 'separator' as const }] : []),
       ...(p.isEditable ? [{ role: 'cut' as const }, { role: 'copy' as const }, { role: 'paste' as const }] : p.selectionText ? [{ role: 'copy' as const }] : []),
     ]
-    if (items.length && win) Menu.buildFromTemplate(items).popup({ window: win })
+    if (items.length) Menu.buildFromTemplate(items).popup({ window: w })
   })
-  win.loadURL(ORIGIN + '/')
+  w.loadURL(ORIGIN + '/' + (path && '#/' + path))
+  return w
+}
+
+function openWindow() {
+  win = frame('', {})
+  desk.watch(win)
+  win.once('ready-to-show', () => { if (!HIDDEN) win?.show() })
+  win.on('closed', () => { web.drop(); win = null; desk.drop() })
 }
 
 const native: Record<string, (...a: any[]) => unknown> = {
@@ -70,6 +79,7 @@ const native: Record<string, (...a: any[]) => unknown> = {
     return r.canceled ? null : r.filePaths[0]
   },
   ...web.api,
+  ...desk.api,
   chromeState: () => ({ ...chrome.state(), can: app.isPackaged }),
   chromeSetUp: () => { if (!app.isPackaged) throw new Error('This works in the installed app only.'); chrome.setUp(); if (!HIDDEN) shell.showItemInFolder(chrome.folder); return chrome.folder },
   chromeShow: () => { if (!HIDDEN) shell.showItemInFolder(chrome.folder) },
@@ -125,6 +135,8 @@ else {
     handle('ai', () => ai.api)
     menu()
     openWindow()
+    screen.on('display-added', desk.screensChanged)
+    screen.on('display-removed', desk.screensChanged)
     try { if (app.isPackaged) chrome.refresh(); shut = inboxOf(() => core, INBOX, r => send({ kind: 'clipped', item: r.id, title: r.title, status: r.status })) } catch (e) { console.error('chrome', e) }
     const backup = () => { try { core.dailyBackup() } catch (e) { console.error('backup', e) } }
     setTimeout(backup, 4000)

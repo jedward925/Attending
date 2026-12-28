@@ -1,6 +1,6 @@
 import type { Db } from './db.ts'
 import type { FileRow, Fill, FillLine, Item, ItemKind, ItemPatch, ItemSummary, Mark, MarkColor, Section, Source, TreeNode } from './types.ts'
-import { kindOf } from './taxonomy.ts'
+import { kindOf, withParts } from './taxonomy.ts'
 import { strip, tagList, tagText } from './util.ts'
 import { studyOf, type Study } from './studies.ts'
 
@@ -126,7 +126,7 @@ export class Library {
     this.db.tx(() => {
       const old = this.db.get('select * from items where id=?', i.id)
       if (!old) throw new Error('That entry no longer exists.')
-      const sections = i.sections ?? (i.parts ? (JSON.parse(old.sections) as Section[]).map(s => s.key in i.parts! ? { ...s, html: i.parts![s.key] } : s) : null)
+      const sections = i.sections ?? (i.parts ? withParts(JSON.parse(old.sections), i.parts) : null)
       this.db.run('update items set title=?, specialty=?, topic=?, tags=?, sections=?, tree=?, source=?, pinned=?, modified=? where id=?', i.title ?? old.title, i.specialty ?? old.specialty, i.topic ?? old.topic, i.tags ? tagText(i.tags) : old.tags,
         sections ? JSON.stringify(sections) : old.sections, i.tree ? JSON.stringify(i.tree) : old.tree, i.source ? JSON.stringify(i.source) : old.source, i.pinned === undefined ? old.pinned : +i.pinned, this.now(), i.id)
       if (i.systems) {

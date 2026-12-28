@@ -7,7 +7,7 @@ import type { Outdated } from '../core/ai/current.ts'
 import type { LocalId } from '../core/ai/providers.ts'
 import { LEVELS, type Level } from '../core/ai/topics.ts'
 import type { AiEvent } from '../electron/ai.ts'
-import { ai, api, attempt, go, refresh, toast, useData } from './api.ts'
+import { ai, api, attempt, go, READER, refresh, toast, useData } from './api.ts'
 import { clean, Confirm, Dialog, Html, plural } from './ui.tsx'
 import type { NoteDraft } from './noteform.tsx'
 
@@ -22,7 +22,7 @@ export function store<T extends object>(first: T) {
   return { get: () => now, set: (p: Partial<T>) => { now = { ...now, ...p }; subs.forEach(f => f()) }, use: () => useSyncExternalStore(f => { subs.add(f); return () => { subs.delete(f) } }, () => now) }
 }
 let count = 0
-export const jobId = (k: string) => `${k}${++count}`
+export const jobId = (k: string) => `${READER ? 'reader-' : ''}${k}${++count}`
 export function useAi() {
   const [s, load] = useData(() => ai.status(), [])
   useEffect(() => { statusEars.add(load); return () => { statusEars.delete(load) } }, [load])

@@ -67,3 +67,4 @@ export const KINDS: { id: ItemKind; name: string; plural: string; blurb: string;
   { id: 'review', name: 'Review page', plural: 'Review pages', blurb: 'Portions of your notes, brought together', sections: () => sec('Notes') },
 ]
 export const kindOf = (id: ItemKind) => KINDS.find(k => k.id === id)!
+export const withParts = (sections: Section[], parts: Record<string, string>): Section[] => [...(parts.notes && !sections.some(s => s.key === 'notes') ? [{ key: 'notes', label: 'Notes', html: parts.notes }] : []), ...sections.map(s => s.key in parts ? { ...s, html: parts[s.key] } : s)]

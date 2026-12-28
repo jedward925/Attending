@@ -6,6 +6,7 @@ import { Core } from '../core/core.ts'
 import { renderCloze } from '../core/cloze.ts'
 import { DEFAULTS, outcomes } from '../core/schedule.ts'
 import { suggest } from '../core/taxonomy.ts'
+import { beside, homeOf } from '../core/screens.ts'
 import { dayOf, dayStart, unbreak } from '../core/util.ts'
 import type { Card, Rating } from '../core/types.ts'
 
@@ -231,4 +232,20 @@ test('words split at the end of a line are joined, and real hyphens stay', () =>
   const page = 'a low-dose regimen was used; the preserved ejection fraction'
   expect(unbreak('with pre-\nserved strength', page)).toBe('with preserved strength'); expect(unbreak('He was evalu-\n ated early', '')).toBe('He was evaluated early')
   expect(unbreak('on low-\ndose aspirin', page)).toBe('on low-dose aspirin'); expect(unbreak('CMV-\nDNA and 5-\nyear\nsurvival', '')).toBe('CMV-DNA and 5-year survival')
+})
+
+test('notes typed beside an article become its first section, and other sections stay', () => {
+  const id = core.library.create('article', { title: 'Gout' }), before = core.library.get(id).sections
+  core.library.save({ id, parts: { notes: '' } }); expect(core.library.get(id).sections).toEqual(before)
+  core.library.save({ id, parts: { notes: '<p>Start low.</p>', results: '<p>Fewer flares.</p>' } }); core.library.save({ id, parts: { notes: '<p>Start low, go slow.</p>' } })
+  const now = core.library.get(id).sections
+  expect(now.map(s => s.key)).toEqual(['notes', ...before.map(s => s.key)]); expect(now[0].html).toBe('<p>Start low, go slow.</p>'); expect(now.find(s => s.key === 'results')!.html).toBe('<p>Fewer flares.</p>'); expect(core.library.search('go slow')[0].ref).toBe(id)
+})
+
+test('the second window goes to the screen the app is not on', () => {
+  const left = { id: 7, area: { x: -1920, y: -200, width: 1920, height: 1055 } }, main = { id: 1, area: { x: 0, y: 33, width: 1512, height: 949 } }
+  expect(homeOf([main, left], { x: -300, y: 50, width: 1280, height: 860 }).id).toBe(1); expect(homeOf([main, left], { x: -1500, y: 0, width: 1280, height: 860 }).id).toBe(7)
+  const two = beside([main, left], { x: 100, y: 50, width: 1280, height: 860 }); expect(two.full).toBe(true); expect(homeOf([main, left], two.at).id).toBe(7)
+  expect(homeOf([main, left], beside([main, left], { x: -1500, y: 0, width: 1280, height: 860 }).at).id).toBe(1)
+  expect(beside([main], { x: 0, y: 33, width: 1512, height: 949 })).toEqual({ at: { x: 756, y: 33, width: 756, height: 949 }, full: false })
 })

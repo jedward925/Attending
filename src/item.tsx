@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, BookOpenCheck, FileText, X, Pin, PinOff, Plus, Sparkles, Trash2, Wand2, Play } from 'lucide-react'
-import { kindOf } from '../core/taxonomy.ts'
+import { AppWindow, ArrowLeft, ArrowLeftRight, BookOpenCheck, FileText, Maximize2, Minimize2, PanelRightClose, X, Pin, PinOff, Plus, Sparkles, Trash2, Wand2, Play } from 'lucide-react'
+import { kindOf, withParts } from '../core/taxonomy.ts'
 import { strip } from '../core/util.ts'
 import type { Item, ItemPatch, Mark, Source } from '../core/types.ts'
-import { ai, api, attempt, go, pending, refresh, toast, useData } from './api.ts'
-import { Confirm, KindIcon, plural, Specialty, Systems, Tags } from './ui.tsx'
+import { ai, api, attempt, go, native, pending, refresh, tellOther, toast, typing, useData } from './api.ts'
+import { Confirm, KindIcon, plural, Seg, Specialty, Systems, Tags } from './ui.tsx'
 import { RichText } from './editor.tsx'
 import { TreeEditor } from './tree.tsx'
-import { PdfView, readPdf } from './pdf.tsx'
+import { places, readPdf } from './pdf.tsx'
+import { Article, Divider, markCard, reader, screenful, wordsOf } from './desk.tsx'
 import type { Settings } from '../core/core.ts'
 import { DraftDialog, drafting, useAi } from './ai.tsx'
 import { ANSWERS, filling, fillingAll, Matches, Peek, startFill } from './beside.tsx'
@@ -16,7 +17,7 @@ import { ReviewState, SavePdf } from './review.tsx'
 import { swapTag } from './reading.tsx'
 import { Recap, StudyPick } from './papers.tsx'
 import { Guidance } from './guidance.tsx'
-import { cardFrom, MarkList } from './marks.tsx'
+import { MarkList } from './marks.tsx'
 
 export async function addPdf(itemId: number, f: File) {
   const id = await attempt(async () => api.attach(itemId, f.name, new Uint8Array(await f.arrayBuffer())))
@@ -31,7 +32,10 @@ export async function addPdf(itemId: number, f: File) {
 const SOURCE: [keyof Source, string][] = [['authors', 'Authors'], ['journal', 'Journal'], ['year', 'Year'], ['doi', 'DOI'], ['pmid', 'PubMed ID'], ['url', 'Web address']]
 
 type Patch = Omit<ItemPatch, 'id' | 'sections'>
-const lay = (it: Item, { parts, ...p }: Patch): Item => ({ ...it, ...p, sections: parts ? it.sections.map(s => s.key in parts ? { ...s, html: parts[s.key] } : s) : it.sections })
+const lay = (it: Item, { parts, ...p }: Patch): Item => ({ ...it, ...p, sections: parts ? withParts(it.sections, parts) : it.sections })
+type Layout = 'note' | 'both' | 'article'
+const LAYOUTS: [Layout, string][] = [['note', 'Note'], ['both', 'Side by side'], ['article', 'Article']]
+const half = (n: number) => Math.min(0.8, Math.max(0.2, n || 0.5))
 
 export function ItemPage({ id, q, onCard, settings, change }: { id: number; q: URLSearchParams; onCard: (d: NoteDraft) => void; settings: Settings; change: (s: Partial<Settings>) => void }) {
   const [draft, setDraft] = useState<{ text?: string } | null>(null)
@@ -44,6 +48,8 @@ export function ItemPage({ id, q, onCard, settings, change }: { id: number; q: U
   const [near] = useData(() => api.near(id), [id]), model = useAi(), fills = filling.use(), all = fillingAll.use()
   const [marks, reloadMarks] = useData(() => api.marks(id), [id]), [jump, setJump] = useState<{ id: number } | null>(null), [drop, setDrop] = useState(0)
   const [peek, setPeek] = useState(0), [shown, setShown] = useState(false), [sure, setSure] = useState(false)
+  const [desk, setDesk] = useState(false), [layout, setLayout] = useState<Layout>('both'), [share, setShare] = useState(() => half(+(localStorage.getItem('share') ?? 0.5))), ours = useRef(false), page = useRef<HTMLDivElement>(null)
+  const out = reader.use(), filled = screenful.use().on, popped = out.item === id, wasOut = useRef(popped)
   const patch = useRef<Patch>({}), timer = useRef(0), input = useRef<HTMLInputElement>(null)
   useEffect(() => { if (loaded) setIt(x => x?.id === id ? lay(loaded, patch.current) : loaded) }, [loaded])
   const flush = async () => {
@@ -59,17 +65,35 @@ export function ItemPage({ id, q, onCard, settings, change }: { id: number; q: U
   useEffect(() => { if (loaded?.waiting && free && !loaded.trashed && !filling.get().tried.includes(id) && !fillingAll.get().job) startFill(id) }, [loaded, free, all.job])
   const line = q.get('line') ?? '', fill = loaded?.fills.find(f => f.key === line.slice(0, line.lastIndexOf('.')))?.lines[+line.slice(line.lastIndexOf('.') + 1)]
   const spot = useMemo(() => fill ? { page: fill.page, quote: fill.quote } : null, [q, fill?.quote])
-  useEffect(() => { if (spot) setPeek(0) }, [spot])
+  useEffect(() => { if (!spot) return; setPeek(0); if (popped) tellOther({ kind: 'show', item: id, file: out.file, spot }); else setLayout(l => l === 'note' ? 'both' : l) }, [spot])
+  const split = (n: number) => { setShare(half(n)); localStorage.setItem('share', String(half(n))) }
+  const arrange = (l: Layout) => { setLayout(l); if (l === 'both') split(0.5) }
+  const enter = async () => { setLayout('both'); setDesk(true); if (await attempt(native.fullScreen('main', true)) === false) ours.current = true }
+  const leave = () => { setDesk(false); if (ours.current) attempt(native.fullScreen('main', false)); ours.current = false }
+  useEffect(() => () => { if (ours.current && !reader.get().item) native.fullScreen('main', false) }, [])
+  useEffect(() => { if (wasOut.current && !popped) { setLayout('both'); reloadMarks() } wasOut.current = popped }, [popped])
+  useEffect(() => { if (desk) page.current?.scrollTo(0, 0) }, [desk])
+  useEffect(() => {
+    if (!desk) return
+    const f = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return
+      if (e.key === 'Escape') { e.preventDefault(); if (typing(e)) (e.target as HTMLElement).blur(); else leave() }
+      const l = e.metaKey && !e.shiftKey && !e.altKey ? LAYOUTS[+e.key - 1] : undefined
+      if (l && !popped) { e.preventDefault(); arrange(l[0]) }
+    }
+    addEventListener('keydown', f)
+    return () => removeEventListener('keydown', f)
+  }, [desk, popped])
   if (error) return <div className="page-body"><p className="empty">{error}</p></div>
   if (!it || !loaded || it.id !== id) return null
   const file = loaded.files.find(f => f.id === fileId) ?? loaded.files[0]
   const defaults = { itemId: id, systems: it.systems, specialty: it.specialty }
-  const make = () => { const s = getSelection(), text = s?.toString().trim() ?? ''; const inside = !!s?.anchorNode?.parentElement?.closest('.entry'); onCard({ ...defaults, ...(text && inside ? { type: 'cloze', fields: { text: `<p>${text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n+/g, '</p><p>')}</p>` }, quote: '' } : {}) }) }
-  const cardOf = (m: Mark, step = '', more?: () => void) => m.cardId ? onCard({ id: m.cardId }) : onCard({ ...defaults, ...cardFrom(m, loaded.files.find(f => f.id === m.fileId)?.name ?? 'PDF'), markId: m.id, step, onSaved: async n => { await attempt(api.setMark(m.id, { cardId: n })); reloadMarks(); more?.() }, onSkip: more })
+  const make = () => { const s = getSelection(), text = s?.toString().trim() ?? ''; const inside = !!s?.anchorNode?.parentElement?.closest('.entry, .words'); onCard({ ...defaults, ...(text && inside ? { type: 'cloze', fields: { text: `<p>${text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n+/g, '</p><p>')}</p>` }, quote: '' } : {}) }) }
+  const cardOf = (m: Mark, step = '', more?: () => void) => markCard(it, loaded.files, m, onCard, reloadMarks, step, more)
   const cardsFrom = (l: Mark[], i = 0) => { if (l[i]) cardOf(l[i], l.length > 1 ? `${i + 1} of ${l.length}` : '', i + 1 < l.length ? () => cardsFrom(l, i + 1) : undefined) }
-  const removeFile = async (f: number) => { await attempt(api.removeFile(f)); reload(); reloadMarks() }
+  const removeFile = async (f: number) => { if (popped && out.file === f) native.readerClose(); await attempt(api.removeFile(f)); reload(); reloadMarks() }
   const auto = async () => { const r = await api.suggest([it.topic, ...it.sections.map(s => strip(s.html))].join(' '), it.title); if (!r.systems.length && !r.specialty) return toast('There is not enough text to suggest from yet.'); edit({ systems: r.systems.length ? r.systems : it.systems, specialty: r.specialty || it.specialty }) }
-  const trash = async () => { await flush(); await attempt(api.trashItem(id, true)); refresh(); go('library'); toast('Moved to trash', { label: 'Undo', run: async () => { await attempt(api.trashItem(id, false)); refresh(); go('item/' + id) } }) }
+  const trash = async () => { if (popped) native.readerClose(); await flush(); await attempt(api.trashItem(id, true)); refresh(); go('library'); toast('Moved to trash', { label: 'Undo', run: async () => { await attempt(api.trashItem(id, false)); refresh(); go('item/' + id) } }) }
   const attach = async (f?: File) => { if (!f) return; const r = await addPdf(id, f); if (r && !it.title && r.title) edit({ title: r.title }); reload() }
   const reading = it.kind === 'case' || it.kind === 'article', busyFill = fills.jobs[id], auto1 = loaded.fills.filter(f => f.state === 'filled'), found = near ?? []
   const covered = (key: string) => it.kind === 'case' && it.tags.includes('to-read') && !shown && ANSWERS.includes(key) && auto1.some(f => f.key === key)
@@ -79,20 +103,34 @@ export function ItemPage({ id, q, onCard, settings, change }: { id: number; q: U
   const finish = async () => { edit({ tags: swapTag(it.tags, 'to-read', 'read') }); filling.set({ tried: filling.get().tried.filter(x => x !== id) }); await flush(); refresh() }
   const askFill = () => free ? refill() : setSure(true)
   const s0 = loaded.source, cited = [s0.authors && s0.authors.split(', ')[0] + (s0.authors.includes(',') ? ' and others' : ''), s0.journal, s0.year].filter(Boolean).join(', ')
-  const side = !!peek || (!file && it.kind !== 'review' && found.length > 0)
+  const text = !file && reading && !!wordsOf(it), readable = !!file || text, pane = !popped && (!!file || (desk && text)), only = desk && pane && layout !== 'both' ? layout : ''
+  const parts = [...(reading && (desk || popped) && !it.sections.some(s => s.key === 'notes') ? [{ key: 'notes', label: 'Notes', html: '' }] : []), ...it.sections].filter(s => file || !text || !(desk || popped) || (s.key !== 'fulltext' && s.key !== 'abstract')).sort((a, b) => desk ? +(b.key === 'notes') - +(a.key === 'notes') : 0)
+  const popOut = async () => { await flush(); const p = places.get(file?.id ?? 0); if (out.screens > 1) setDesk(true); else setDesk(false); const r = await attempt(native.readerOpen(id, file?.id ?? 0, p ? `${p.page}_${p.part.toFixed(4)}` : '')); if (r) setDesk(r.two); ours.current = !!r?.two && (ours.current || !r.was) }
+  const pickNote = (n: number) => { setPeek(p => p === n ? 0 : n); if (only === 'note') setLayout('both') }
+  const side = !!peek || (!desk && !file && it.kind !== 'review' && found.length > 0)
   const source = file ? 'the PDF' : 'the paper'
+  const saved = <span className={'quiet small grow ' + state} aria-live="polite">{state === 'saved' ? 'Saved' : state === 'saving' ? 'Saving…' : 'Not saved. Will retry when you type.'}</span>
+  const readBtn = (it.kind === 'article' || it.kind === 'case') && (it.tags.includes('read') ? null : <button onClick={finish}><BookOpenCheck size={15} />Mark as read</button>)
+  const cardBtns = <><button onMouseDown={e => e.preventDefault()} onClick={make} title="Select text first to start from it"><Plus size={15} />Make card</button><button disabled={!!busy.job} onMouseDown={e => e.preventDefault()} onClick={async () => { const s = getSelection(), t = s?.toString().trim() ?? ''; await flush(); setDraft({ text: t.length > 60 && s?.anchorNode?.parentElement?.closest('.entry, .words') ? t : undefined }) }} title="The model writes cards for you to approve"><Sparkles size={15} />{busy.job ? 'Drafting…' : 'Draft cards'}</button></>
+  const fullBtn = <button onClick={enter} title={readable && !popped ? 'Fill the screen with the article and your notes' : 'Fill the screen with this entry'}><Maximize2 size={14} />Full screen</button>
+  const outBtn = <button className={desk ? '' : 'icon'} aria-label="Open the article in a second window" title={out.screens > 1 ? 'Put the article on your other screen' : 'Open the article in a second window'} onClick={popOut}><AppWindow size={15} />{desk && 'Second window'}</button>
+  const backBtn = <button onClick={() => attempt(native.readerClose())}><PanelRightClose size={14} />Put back</button>
   return (
-    <div className={'item' + (file ? ' with-pdf' : peek ? ' with-peek' : side ? ' with-side' : '')}>
-      <div className="entry" onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault() }} onDrop={e => { const f = [...e.dataTransfer.files].find(x => x.type === 'application/pdf'); if (f) { e.preventDefault(); attach(f) } }}>
+    <div className={'item' + (desk ? ' desk' : '') + (only && ' only-' + only) + (pane ? ' with-pdf' : peek ? ' with-peek' : side ? ' with-side' : '')} style={{ '--a': share + 'fr', '--b': 1 - share + 'fr' } as React.CSSProperties}>
+      {desk && <header className="deskbar"><div className="row">{saved}</div>
+        {pane ? <Seg label="What to show" value={layout} onChange={arrange} options={LAYOUTS} /> : popped ? <div className="row"><span className="quiet clip">The article is in its own window</span>{out.screens > 1 && <button onClick={() => attempt(native.readerSwap())}><ArrowLeftRight size={14} />Swap screens</button>}{backBtn}</div> : <span />}
+        <div className="row">{only !== 'article' && <>{readBtn}{cardBtns}</>}{pane && outBtn}<button onClick={leave} aria-label={filled ? 'Exit full screen' : 'Exit'} title={filled ? 'Exit full screen (Esc)' : 'Exit (Esc)'}><Minimize2 size={14} />Exit</button></div></header>}
+      <div className="entry" ref={page} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault() }} onDrop={e => { const f = [...e.dataTransfer.files].find(x => x.type === 'application/pdf'); if (f) { e.preventDefault(); attach(f) } }}>
         <div className="row apart toprow">
-          <button className="plain" onClick={() => history.length > 1 ? history.back() : go('library')}><ArrowLeft size={16} />Back</button><span className={'quiet small grow ' + state} aria-live="polite">{state === 'saved' ? 'Saved' : state === 'saving' ? 'Saving…' : 'Not saved. Will retry when you type.'}</span>
+          <button className="plain" onClick={() => history.length > 1 ? history.back() : go('library')}><ArrowLeft size={16} />Back</button>{!desk && saved}
           <div className="row">
-            {(it.kind === 'article' || it.kind === 'case') && (it.tags.includes('read') ? null : <button onClick={finish}><BookOpenCheck size={15} />Mark as read</button>)}{it.kind === 'review' && <SavePdf title={it.title} flush={flush} />}
-            <button onMouseDown={e => e.preventDefault()} onClick={make} title="Select text first to start from it"><Plus size={15} />Make card</button>
-            <button disabled={!!busy.job} onMouseDown={e => e.preventDefault()} onClick={async () => { const s = getSelection(), t = s?.toString().trim() ?? ''; await flush(); setDraft({ text: t.length > 60 && s?.anchorNode?.parentElement?.closest('.entry') ? t : undefined }) }} title="The model writes cards for you to approve"><Sparkles size={15} />{busy.job ? 'Drafting…' : 'Draft cards'}</button>
+            {readBtn}{it.kind === 'review' && <SavePdf title={it.title} flush={flush} />}
+            {cardBtns}
+            {!pane && fullBtn}{!pane && readable && !popped && outBtn}
             <button className="icon" aria-label={it.pinned ? 'Unpin' : 'Pin to top'} title={it.pinned ? 'Unpin' : 'Pin to top'} onClick={() => edit({ pinned: !it.pinned })}>{it.pinned ? <PinOff size={16} /> : <Pin size={16} />}</button>
             <button className="icon" aria-label="Move to trash" title="Move to trash" onClick={trash}><Trash2 size={16} /></button></div>
         </div>
+        {popped && !desk && <div className="notice row wrap"><span className="grow">The article is open in its own window.</span>{backBtn}</div>}
         {it.trashed && <p className="notice">This entry is in the trash. <button onClick={async () => { await attempt(api.trashItem(id, false)); reload() }}>Restore</button></p>}
         {it.kind === 'review' && <ReviewState id={id} flush={flush} reload={reload} />}
         <div className="kindline"><KindIcon kind={it.kind} size={15} />{kindOf(it.kind).name}</div>
@@ -108,20 +146,21 @@ export function ItemPage({ id, q, onCard, settings, change }: { id: number; q: U
         {reading && !busyFill && auto1.length > 0 && <div className="notice row wrap"><span className="grow">Written by the model from {source}. Click {auto1.some(f => f.lines.some(l => l.page)) ? 'a page number' : '“source”'} to see the sentence behind a line.</span><div className="row"><button onClick={wipe}>Clear</button><button disabled={!model?.ready} onClick={askFill}>Fill in again</button></div></div>}
         {reading && !busyFill && !auto1.length && !loaded.waiting && loaded.fills.some(f => f.state === 'none' && f.key !== 'recap') && model?.ready && <div className="notice row wrap"><span className="grow">Some sections are empty.</span><button onClick={askFill}><Sparkles size={15} />Fill in from {source}</button></div>}
         {fill && !file && <blockquote className="quote">{fill.quote}</blockquote>}
-        {reading && file && found.length > 0 && <div className="mine"><h3>Your notes on this</h3><div className="chips">{found.map(m => <button key={m.id} className={'chip' + (peek === m.id ? ' on' : '')} aria-pressed={peek === m.id} title={m.linked ? m.why : `Both mention ${m.why}`} onClick={() => setPeek(p => p === m.id ? 0 : m.id)}><KindIcon kind={m.kind} size={14} />{m.title}</button>)}</div></div>}
+        {reading && (file || desk || popped) && found.length > 0 && <div className="mine"><h3>Your notes on this</h3><div className="chips">{found.map(m => <button key={m.id} className={'chip' + (peek === m.id ? ' on' : '')} aria-pressed={peek === m.id} title={m.linked ? m.why : `Both mention ${m.why}`} onClick={() => pickNote(m.id)}><KindIcon kind={m.kind} size={14} />{m.title}</button>)}</div></div>}
         {it.kind === 'schema' && (it.tree.length || branch || !it.sections.some(s => s.html) ? <TreeEditor tree={it.tree} onChange={tree => edit({ tree })} /> : <div className="treebtn"><button onClick={() => setBranch(true)}><Plus size={15} />Add a branching diagram</button></div>)}
-        {it.sections.map(s => covered(s.key) ? s.key === it.sections.find(x => covered(x.key))!.key && <div className="cover" key="cover"><p>The differential, diagnosis and teaching points are filled in. They stay hidden while this case is on your reading list.</p><button onClick={() => setShown(true)}>Show them</button></div> : <section key={id + s.key} className="part">{it.sections.length > 1 && <h2>{s.label}{auto1.some(f => f.key === s.key) && <small>From {source}</small>}</h2>}<RichText html={s.html} label={s.label} placeholder={it.sections.length > 1 ? '' : 'Start writing'} onChange={html => edit({ parts: { [s.key]: html } })} /></section>)}
-        <MarkList marks={marks ?? []} files={loaded.files} onJump={m => { setFileId(m.fileId); setPeek(0); setJump({ id: m.id }) }} onCard={m => cardOf(m)} onAll={cardsFrom} />
+        {parts.map(s => covered(s.key) ? s.key === it.sections.find(x => covered(x.key))!.key && <div className="cover" key="cover"><p>The differential, diagnosis and teaching points are filled in. They stay hidden while this case is on your reading list.</p><button onClick={() => setShown(true)}>Show them</button></div> : <section key={id + s.key} className={'part' + (s.key === 'notes' && reading ? ' mynotes' : '')}>{parts.length > 1 && <h2>{s.label}{auto1.some(f => f.key === s.key) && <small>From {source}</small>}</h2>}<RichText html={s.html} label={s.label} placeholder={s.key === 'notes' && reading ? 'Type your notes here' : parts.length > 1 ? '' : 'Start writing'} onChange={html => edit({ parts: { [s.key]: html } })} /></section>)}
+        <MarkList marks={marks ?? []} files={loaded.files} onJump={m => { if (popped) return tellOther({ kind: 'show', item: id, file: m.fileId, mark: m.id }); if (only === 'note') setLayout('both'); setFileId(m.fileId); setPeek(0); setJump({ id: m.id }) }} onCard={m => cardOf(m)} onAll={cardsFrom} />
         <footer className="related">
-          <div><h3>Files</h3>{loaded.files.map(f => <div className="row" key={f.id}><button className="plain" onClick={() => setFileId(f.id)}><FileText size={15} />{f.name}</button><button className="icon" aria-label={`Remove ${f.name}`} onClick={() => marks?.some(m => m.fileId === f.id) ? setDrop(f.id) : removeFile(f.id)}><Trash2 size={14} /></button></div>)}
+          <div><h3>Files</h3>{loaded.files.map(f => <div className="row" key={f.id}><button className="plain" onClick={() => { setFileId(f.id); if (popped) tellOther({ kind: 'show', item: id, file: f.id }) }}><FileText size={15} />{f.name}</button><button className="icon" aria-label={`Remove ${f.name}`} onClick={() => marks?.some(m => m.fileId === f.id) ? setDrop(f.id) : removeFile(f.id)}><Trash2 size={14} /></button></div>)}
             <button onClick={() => input.current?.click()}><Plus size={15} />Add PDF</button><input ref={input} type="file" accept="application/pdf" hidden onChange={e => { attach(e.target.files?.[0]); e.target.value = '' }} /></div>
           <div><h3>Cards from this entry</h3>{cards?.rows.slice(0, 8).map(c => <button className="plain clip" key={c.id} onClick={() => onCard({ id: c.note_id })}>{c.question}</button>)}
             {cards && cards.total > 0 ? <div className="row"><button onClick={() => go(`study?item=${id}`)}><Play size={14} />Study these</button><button onClick={() => go(`browse?q=item:${id}`)}>See {plural(cards.total, 'card')}</button></div> : <p className="quiet">None yet.</p>}</div>
           <div><h3>Linked from</h3>{loaded.backlinks.map(b => <button className="plain clip" key={b.id} onClick={() => go('item/' + b.id)}><KindIcon kind={b.kind} size={15} />{b.title || 'Untitled'}</button>)}{!loaded.backlinks.length && <p className="quiet">No other entry links here.</p>}</div>
         </footer>
       </div>
-      {file && <div className="pane"><PdfView key={file.id} file={file} spot={spot} marks={marks?.filter(m => m.fileId === file.id) ?? []} reload={reloadMarks} jump={jump} onMark={m => cardOf(m)} onQuote={(text, page) => onCard({ ...defaults, type: 'cloze', fields: { text: `<p>${text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`, extra: '' }, quote: `${file.name}, page ${page}` })} onDraft={text => setDraft({ text })} />{peek > 0 && <Peek id={peek} onClose={() => setPeek(0)} />}</div>}
-      {!file && side && <aside className="beside" aria-label="Related entries">{peek ? <Peek id={peek} onClose={() => setPeek(0)} /> : reading ? <Matches title="Your notes on this" list={found} onPick={setPeek} /> : <><Matches title="Related cases" list={found.filter(m => m.kind === 'case')} onPick={setPeek} /><Matches title="Related articles" list={found.filter(m => m.kind === 'article')} onPick={setPeek} /></>}</aside>}
+      {pane && <Divider share={share} onShare={split} />}
+      {pane && <div className="pane"><Article it={it} files={loaded.files} file={file} marks={marks ?? []} reload={reloadMarks} spot={spot} jump={jump} big={only === 'article'} actions={!desk && <>{fullBtn}{outBtn}</>} onCard={onCard} onDraft={text => setDraft({ text })} />{peek > 0 && <Peek id={peek} onClose={() => setPeek(0)} />}</div>}
+      {!pane && side && <aside className="beside" aria-label="Related entries">{peek ? <Peek id={peek} onClose={() => setPeek(0)} /> : reading ? <Matches title="Your notes on this" list={found} onPick={setPeek} /> : <><Matches title="Related cases" list={found.filter(m => m.kind === 'case')} onPick={setPeek} /><Matches title="Related articles" list={found.filter(m => m.kind === 'article')} onPick={setPeek} /></>}</aside>}
       {sure && <Confirm title="Fill this in with your connected service?" body="The text of this paper, and sometimes your notes on it, will be sent to the service you connected. It may charge you for it. The free model does this on your Mac at no cost." action="Send and fill in" onClose={() => setSure(false)} onYes={refill} />}
       {drop > 0 && <Confirm title="Remove this PDF?" body="Your highlights and comments on it will be deleted too. Cards you made from them stay." action="Remove" onClose={() => setDrop(0)} onYes={() => removeFile(drop)} />}
       {draft && <DraftDialog itemId={id} title={it.title} text={draft.text} settings={settings} change={change} onClose={() => setDraft(null)} />}
