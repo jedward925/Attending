@@ -1,4 +1,5 @@
 import { conditionOf, guidelineFrom, guidelineOf, newer } from '../core/guidelines.ts'
+import { monday, watchFrom } from '../core/watch.ts'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -372,4 +373,32 @@ test('a guideline check is kept for a week, sends only a fixed topic name, and a
   await expect(off.guidance({ title: 'Sarcoidosis', year: '2020' })).rejects.toThrow('reached'); expect((await off.guidance(one, now + 30 * 86400000)).state).toBe('newer')
   const broken = new PubMed(fake.url) as any; broken.get = async () => '{"esearchresult":{"ERROR":"Search Backend failed"}}'
   await expect(broken.guidelines(conditionOf('Gout')!)).rejects.toThrow('not answering')
+})
+
+test('ACCP inside a list of societies is not taken for the chest physicians', () => {
+  expect(guide('2026 ACC/AHA/ACCP/ACOG Guideline on the Primary Prevention of Cardiovascular Disease', '2026/12/10')!.org).toBe('ACC, AHA, ACOG'); expect(guide('Antithrombotic Therapy for VTE: ACCP Guideline', '2026/12/10')!.org).toBe('CHEST')
+})
+test('a reprint in another journal keeps the date the guideline first came out', () => {
+  const pe = [guide('2026 AHA/ACC/ACCP/ACEP/CHEST/SCAI/SHM/SIR/SVM/SVN Guideline for the Evaluation and Management of Acute Pulmonary Embolism in Adults: A Report of the American College of Cardiology.', '2026/02/19'), guide('2026 AHA/ACC guideline for the evaluation and management of acute pulmonary embolism in adults.', '2026/09/03', ['Journal Article'])].map(g => g!)
+  const c = conditionOf('Pulmonary embolism')!; expect(newer(c, pe, '2026-08-01', 'PE: A Review')).toEqual([]); expect(newer(c, pe, '2025', 'PE: A Review').map(g => g.date)).toEqual(['2026-02-19'])
+})
+test('the guideline watch joins parts, links what changed and flags notices', () => {
+  const now = Date.UTC(2026, 11, 28), row = (uid: string, title: string, sortpubdate: string, pubtype = ['Practice Guideline'], source = 'Circulation') => ({ uid, title, source, pubtype, sortpubdate, epubdate: '' })
+  const hcm = '2026 AHA/ACC/HRS Guideline for the Management of Hypertrophic Cardiomyopathy: A Report of the American Heart Association', all = [
+    row('1', hcm, '2026/12/14'), row('2', `Expression of Concern: ${hcm}`, '2026/12/23', ['Expression of Concern']), row('3', 'Summary of Revisions: Standards of Care in Diabetes-2027.', '2026/12/14', ['Journal Article'], 'Diabetes Care'),
+    row('4', 'Medical Management of Kidney Stones: AUA Guideline (2026) Part I: Evaluation.', '2026/07/30'), row('5', 'Medical Management of Kidney Stones: AUA Guideline (2026) Part II: Treatment and Follow-up.', '2026/07/30'),
+    row('6', "The '10 commandments' for the 2026 ESC Guidelines on cardiac rehabilitation.", '2026/12/18', ['Journal Article'], 'Eur Heart J'), row('7', '2026 ESC Guidelines on cardiac rehabilitation.', '2026/08/28'), row('8', 'Treatment of Ovarian Cancer: ASCO Guideline.', '2026/11/01'), row('9', '2026 ESC Guidelines for the management of heart failure.', '2026/01/05')]
+  const l = watchFrom(all, now), by = (id: string) => l.find(g => g.pmid === id)
+  expect(by('1')).toMatchObject({ topic: 'hypertrophic cardiomyopathy', concern: { pmid: '2', withdrawn: false } }); expect(by('3')).toMatchObject({ org: 'ADA', title: 'Standards of Care in Diabetes, 2027', changes: { pmid: '3' } })
+  expect(by('4')!.more.map(m => m.pmid)).toEqual(['5']); expect(by('7')!.changes!.pmid).toBe('6'); expect(by('8')!.core).toBe(false); expect(by('9')).toBeUndefined(); expect(l).toHaveLength(5)
+  const kept = { rules: 1, since: 0, list: l.filter(g => g.pmid !== '7') }, next = watchFrom(all, now + 1000, kept); expect(next.find(g => g.pmid === '7')!.seen).toBe(now + 1000); expect(next.find(g => g.pmid === '1')!.seen).toBe(by('1')!.seen)
+})
+test('the watch runs once a week from Monday, sends no library text, and keeps the last list when PubMed is down', async () => {
+  const mon = new Date(2026, 11, 28, 9).getTime(); expect(monday(mon)).toBe(new Date(2026, 11, 28, 4).getTime()); expect(monday(new Date(2026, 11, 28, 2).getTime())).toBe(new Date(2026, 11, 21, 4).getTime()); expect(monday(new Date(2027, 0, 3, 23).getTime())).toBe(new Date(2026, 11, 28, 4).getTime())
+  const mine = core.library.create('note', { title: 'Heart failure in Mrs Example' }), from = fake.sent().length, t = new Tasks(() => core, async () => '', new PubMed(fake.url)), now = Date.now()
+  expect(t.watch(now)).toMatchObject({ due: true, checked: 0 }); await t.findWatch(undefined, now); expect(fake.sent().slice(from).join(' ')).not.toMatch(/Example/)
+  const w = t.watch(now); expect(w.due).toBe(false); expect(w.list.map(g => [g.pmid, g.fresh, g.core])).toEqual([['911', true, true], ['912', false, true], ['915', false, false]]); expect(w.list[1]).toMatchObject({ concern: { pmid: '914' }, changes: { pmid: '913' } }); expect(w.list[1].mine.map(m => m.id)).toContain(mine)
+  const later = monday(now) + 7 * 86400000 + 1000; expect(t.watch(monday(now) + 7 * 86400000 - 1000).due).toBe(false); expect(t.watch(later).due).toBe(true)
+  const off = new Tasks(() => core, async () => '', { recent: async () => { throw new Error('PubMed could not be reached.') } } as any); await expect(off.findWatch(undefined, later)).rejects.toThrow('reached'); expect(off.watch(later).list).toHaveLength(3)
+  await t.findWatch(undefined, later); expect(t.watch(later)).toMatchObject({ since: now, due: false }); expect(t.watch(later).list.some(g => g.fresh)).toBe(false)
 })

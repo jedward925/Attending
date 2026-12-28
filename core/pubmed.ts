@@ -1,3 +1,4 @@
+import { WATCH_QUERIES } from './watch.ts'
 import { dated, guidelineFrom, guidelineQuery, type Condition, type Guideline, type Summary } from './guidelines.ts'
 
 export interface Paper { pmid: string; pmcid: string; doi: string; title: string; authors: string; journal: string; year: string; types: string[]; abstract: { label: string; text: string }[] }
@@ -102,18 +103,27 @@ export class PubMed {
     for (const p of papers) this.known.set(p.pmid, p)
     return papers.sort((a, b) => found.indexOf(a.pmid) - found.indexOf(b.pmid))
   }
-  private async json(tool: string, q: Record<string, string>, key: string): Promise<any> {
+  private async json(tool: string, q: Record<string, string>, key: string, signal?: AbortSignal): Promise<any> {
     for (let i = 0; ; i++) {
-      const r = await this.get(tool, { db: 'pubmed', retmode: 'json', ...q }).then(t => JSON.parse(t)[key]).catch(e => { if (!(e instanceof SyntaxError)) throw e })
+      const r = await this.get(tool, { db: 'pubmed', retmode: 'json', ...q }, signal).then(t => JSON.parse(t)[key]).catch(e => { if (!(e instanceof SyntaxError) && (i || !/\(5\d\d\)|not be reached/.test((e as Error).message))) throw e })
       if (r && !r.ERROR) return r
       if (i) throw new Error('PubMed is not answering right now. Try again in a moment.')
     }
   }
-  private async summaries(ids: string[]): Promise<Summary[]> { const r = await this.json('esummary', { id: ids.join(',') }, 'result'); return ids.map(i => r[i]).filter(x => x?.title) }
-  async guidelines(c: Condition): Promise<Guideline[]> {
-    const { idlist } = await this.json('esearch', { term: guidelineQuery(c), retmax: '400', sort: 'pub_date' }, 'esearchresult') as { idlist?: string[] }
+  private async summaries(ids: string[], signal?: AbortSignal): Promise<Summary[]> { const r = await this.json('esummary', { id: ids.join(',') }, 'result', signal); return ids.map(i => r[i]).filter(x => x?.title) }
+  private async ids(term: string, max: number, signal?: AbortSignal): Promise<string[]> {
+    const { idlist } = await this.json('esearch', { term, retmax: String(max), sort: 'pub_date' }, 'esearchresult', signal) as { idlist?: string[] }
     if (!idlist) throw new Error('PubMed is not answering right now. Try again in a moment.')
-    return idlist.length ? (await this.summaries(idlist)).map(guidelineFrom).filter(g => !!g) : []
+    return idlist
+  }
+  async guidelines(c: Condition): Promise<Guideline[]> { const l = await this.ids(guidelineQuery(c), 400); return l.length ? (await this.summaries(l)).map(guidelineFrom).filter(g => !!g) : [] }
+  async recent(signal?: AbortSignal): Promise<Summary[]> {
+    const ids = new Set<string>(), out: Summary[] = []
+    for (const q of WATCH_QUERIES) for (const i of await this.ids(q, 5000, signal)) ids.add(i)
+    const l = [...ids]
+    for (let i = 0; i < l.length; i += 150) out.push(...await this.summaries(l.slice(i, i + 150), signal))
+    if (out.length < l.length * 0.9) throw new Error('PubMed is not answering right now. Try again in a moment.')
+    return out
   }
   async published(pmid: string): Promise<string> { const x = /^\d+$/.test(pmid) ? (await this.summaries([pmid]))[0] : undefined; return x ? dated(x) : '' }
   async paper(pmid: string): Promise<Paper> {
