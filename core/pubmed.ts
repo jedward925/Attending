@@ -1,3 +1,5 @@
+import { dated, guidelineFrom, guidelineQuery, type Condition, type Guideline, type Summary } from './guidelines.ts'
+
 export interface Paper { pmid: string; pmcid: string; doi: string; title: string; authors: string; journal: string; year: string; types: string[]; abstract: { label: string; text: string }[] }
 export type Kind = 'best' | 'guideline' | 'trial' | 'any'
 
@@ -100,6 +102,20 @@ export class PubMed {
     for (const p of papers) this.known.set(p.pmid, p)
     return papers.sort((a, b) => found.indexOf(a.pmid) - found.indexOf(b.pmid))
   }
+  private async json(tool: string, q: Record<string, string>, key: string): Promise<any> {
+    for (let i = 0; ; i++) {
+      const r = await this.get(tool, { db: 'pubmed', retmode: 'json', ...q }).then(t => JSON.parse(t)[key]).catch(e => { if (!(e instanceof SyntaxError)) throw e })
+      if (r && !r.ERROR) return r
+      if (i) throw new Error('PubMed is not answering right now. Try again in a moment.')
+    }
+  }
+  private async summaries(ids: string[]): Promise<Summary[]> { const r = await this.json('esummary', { id: ids.join(',') }, 'result'); return ids.map(i => r[i]).filter(x => x?.title) }
+  async guidelines(c: Condition): Promise<Guideline[]> {
+    const { idlist } = await this.json('esearch', { term: guidelineQuery(c), retmax: '400', sort: 'pub_date' }, 'esearchresult') as { idlist?: string[] }
+    if (!idlist) throw new Error('PubMed is not answering right now. Try again in a moment.')
+    return idlist.length ? (await this.summaries(idlist)).map(guidelineFrom).filter(g => !!g) : []
+  }
+  async published(pmid: string): Promise<string> { const x = /^\d+$/.test(pmid) ? (await this.summaries([pmid]))[0] : undefined; return x ? dated(x) : '' }
   async paper(pmid: string): Promise<Paper> {
     if (!/^\d+$/.test(pmid)) throw new Error('That is not a PubMed ID.')
     const have = this.known.get(pmid)

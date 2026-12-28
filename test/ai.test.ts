@@ -1,3 +1,4 @@
+import { conditionOf, guidelineFrom, guidelineOf, newer } from '../core/guidelines.ts'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -328,4 +329,47 @@ test('home suggestions match the topic by title, and broad recent reviews come f
   const pub = new PubMed(fake.url) as any, year = new Date().getFullYear()
   pub.find = async () => [found('1', 'Drug X in COPD', ['Randomized Controlled Trial'], 'JAMA', `${year}`), found('2', 'Inhaler technique for COPD', ['Review'], 'JAMA', `${year}`), found('3', 'COPD: A Review', ['Review'], 'Lancet', `${year - 1}`), found('4', 'COPD', ['Review'], 'Lancet', `${year - 9}`), found('5', 'Asthma', ['Review'])]
   expect((await pub.recommend('COPD', 8, () => false, undefined, 'any')).map((p: any) => p.pmid)).toEqual(['3', '2', '4', '1'])
+})
+const guide = (title: string, date: string, pubtype = ['Journal Article', 'Practice Guideline'], source = 'Circulation') => guidelineFrom({ uid: title.length + date, title, source, pubtype, sortpubdate: date, epubdate: '' })
+test('official guidelines are told apart from articles about them', () => {
+  for (const [t, types, source] of [
+    ['2025 ACC/AHA/ACEP/NAEMSP/SCAI Guideline for the Management of Patients With Acute Coronary Syndromes: A Report of the American College of Cardiology/American Heart Association Joint Committee on Clinical Practice Guidelines.', ['Practice Guideline', 'Review']],
+    ['Fifth Universal Definition of Myocardial Infarction (2026): On Behalf of the Joint European Society of Cardiology (ESC)/American College of Cardiology (ACC)/American Heart Association (AHA)/World Heart Federation (WHF) Task Force for the Universal Definition of Myocardial Infarction.', ['Journal Article']],
+    ['2023 ESC Guidelines for the management of acute coronary syndromes.', ['Journal Article']], ['American College of Gastroenterology Guidelines: Management of Acute Pancreatitis.', ['Practice Guideline']],
+    ['Hyperglycemic Crises in Adults With Diabetes: A Consensus Report.', ['Review', 'Consensus Statement'], 'Diabetes Care'], ['Focused update: Guidelines of care for the management of atopic dermatitis in adults.', ['Practice Guideline'], 'J Am Acad Dermatol'],
+    ['Screening for Lung Cancer: US Preventive Services Task Force Recommendation Statement.', ['Practice Guideline'], 'JAMA'],
+  ] as [string, string[], string?][]) expect(guidelineOf(t, types, source), t).not.toBe('')
+  for (const [t, types, source] of [
+    ['The 2025 Guideline for the Management of Patients With Acute Coronary Syndromes: Asian Perspective.', ['Journal Article']], ['Correction to: 2023 ESC Guidelines for the management of acute coronary syndromes.', ['Published Erratum']],
+    ['The 2026 Surviving Sepsis Campaign guidelines: a turning point for emergency medicine.', ['Journal Article']], ['Key Changes in the 2026 Surviving Sepsis Campaign Guidelines.', ['Journal Article']],
+    ["The '10 commandments' for the 2023 ESC Guidelines for the management of acute coronary syndromes.", ['Journal Article']], ['Predictors of rapid decline in chronic kidney disease: a cohort incorporating KDIGO 2024 guidelines.', ['Journal Article']],
+    ['Diagnosis and Management of Celiac Disease: Guidelines From the American College of Gastroenterology.', ['Practice Guideline'], 'Am Fam Physician'], ['Heart failure in older adults: a review', ['Review']],
+  ] as [string, string[], string?][]) expect(guidelineOf(t, types, source), t).toBe('')
+})
+test('the topic of an article comes from its title, then from the topic it was suggested for', () => {
+  const name = (t: string, topic?: string) => conditionOf(t, topic)?.name
+  expect(name('Diagnosis and Treatment of Acute Coronary Syndromes: A Review')).toBe('acute coronary syndrome'); expect(name('Aspirin Omission in STEMI')).toBe('acute coronary syndrome')
+  expect(name('Pulmonary Arterial Hypertension')).not.toBe('hypertension'); expect(name('Portal Hypertension')).toBe('cirrhosis'); expect(name('Arginine and diabetes insipidus')).toBeUndefined()
+  expect(name('Monogenic systemic vasculitis')).toBeUndefined(); expect(name('A trial of a new drug', 'Atrial fibrillation')).toBe('atrial fibrillation')
+})
+test('only guidance later than the article counts, and one republished or narrower is not mistaken for news', () => {
+  const c = conditionOf('Acute coronary syndrome')!, all = [guide('2023 ESC Guidelines for the management of acute coronary syndromes.', '2023/10/12'), guide('2023 ESC Guidelines for the management of acute coronary syndromes.', '2024/02/09'), guide('2025 ACC/AHA Guideline for the Management of Patients With Acute Coronary Syndromes: A Report of the American College of Cardiology.', '2025/04/01'), guide('ESC Guidelines for acute coronary syndrome in pregnancy and in children.', '2026/01/01')].map(g => g!)
+  const at = (since: string, title = 'ACS: A Review') => newer(c, all, since, title).map(g => g.date)
+  expect(at('2022-02-15')).toEqual(['2025-04-01', '2023-10-12']); expect(at('2023-11-01')).toEqual(['2025-04-01']); expect(at('2025')).toEqual([]); expect(at('2025-04-01')).toEqual([]); expect(at('2026-06')).toEqual([])
+  expect(newer(c, all, '2022', all[2].title).map(g => g.date)).toEqual(['2023-10-12'])
+  const cv = conditionOf('Crohn disease')!, twice = [guide("ACG Clinical Guideline: Management of Crohn's Disease in Adults.", '2018/04/01'), guide("ACG Clinical Guideline: Management of Crohn's Disease in Adults.", '2025/06/03'), guide("AGA Clinical Practice Guideline on Thromboprophylaxis Dosing Schedules Among Hospitalized Crohn's Disease Inpatients.", '2026/01/01')].map(g => g!)
+  expect(newer(cv, twice, '2020', 'Crohn disease').map(g => g.date)).toEqual(['2025-06-03'])
+  const copd = conditionOf('COPD: A Review')!; expect(newer(copd, [], '2024', 'COPD: A Review', new Date('2026-06-01'))).toMatchObject([{ org: 'GOLD', pmid: '' }]); expect(newer(copd, [], '2026', 'COPD: A Review', new Date('2026-06-01'))).toEqual([])
+})
+test('a guideline check is kept for a week, sends only a fixed topic name, and a failure is never read as nothing newer', async () => {
+  const from = fake.sent().length, t = new Tasks(() => core, async () => '', new PubMed(fake.url)), now = Date.now(), one = { title: 'Heart failure in Mrs Example', year: '2024' }
+  const g = await t.guidance(one, now); expect(g).toMatchObject({ state: 'newer', topic: 'heart failure', since: '2024' }); expect(g.list.map(x => x.pmid)).toEqual(['901'])
+  const sent = fake.sent().slice(from); expect(sent).toHaveLength(2); expect(sent.join(' ')).not.toMatch(/Example/)
+  await t.guidance(one, now + 86400000); expect(fake.sent().length - from).toBe(2); await t.guidance(one, now + 8 * 86400000); expect(fake.sent().length - from).toBe(4)
+  expect((await t.guidance({ title: 'Heart failure', pmid: '777', year: '2027' }, now)).since).toBe('2025-06-01'); expect(await t.guidance({ title: 'Gout: A Review', year: '2024' }, now)).toMatchObject({ state: 'none', list: [] })
+  expect((await t.guidance({ title: 'Bird watching' })).state).toBe('topic'); expect((await t.guidance({ title: 'Heart failure' })).state).toBe('date')
+  const off = new Tasks(() => core, async () => '', { guidelines: async () => { throw new Error('PubMed could not be reached.') }, published: async () => '' } as any)
+  await expect(off.guidance({ title: 'Sarcoidosis', year: '2020' })).rejects.toThrow('reached'); expect((await off.guidance(one, now + 30 * 86400000)).state).toBe('newer')
+  const broken = new PubMed(fake.url) as any; broken.get = async () => '{"esearchresult":{"ERROR":"Search Backend failed"}}'
+  await expect(broken.guidelines(conditionOf('Gout')!)).rejects.toThrow('not answering')
 })

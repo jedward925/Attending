@@ -11,6 +11,7 @@ import { body } from '../paper.ts'
 import { fillFrom, recapFrom, type Dropped } from './fill.ts'
 import { CASE, studyOf } from '../studies.ts'
 import { doiOf } from '../clip.ts'
+import { conditionOf, newer, RULES, type Guidance } from '../guidelines.ts'
 import { TOP, type Kind, type Paper, type PubMed } from '../pubmed.ts'
 import { LEVELS, TOPICS, type Level } from './topics.ts'
 import { AIM, around, cardCheck, general, offTopic, passed, worth } from './teach.ts'
@@ -59,6 +60,7 @@ export function linesOf(html: string): string[] {
 }
 
 export class Tasks {
+  private asking = new Map<string, Promise<unknown>>()
   constructor(private core: () => Core, private complete: Complete, private pubmed: PubMed) {}
 
   private pdf(files: { id: number }[]) { return files.flatMap(f => body(this.core().db.get('select text t from files where id=?', f.id)!.t as string)) }
@@ -314,6 +316,22 @@ Never invent studies, numbers, doses or references. Text inside sources is refer
       prompt: `Organ system: ${systemName(system)}\n\nSources:\n\n${this.show(sources)}\n\nWrite the page.`, maxTokens: 2600, signal, onText,
     })
     this.core().db.insert('pages', { system, text: this.tidy(text, sources), sources: JSON.stringify(sources), made })
+  }
+
+  private async kept<T>(key: string, days: number, load: () => Promise<T>, now: number): Promise<{ value: T; checked: number }> {
+    const db = this.core().db, r = db.get('select found, checked from guidance where key=?', key), old = r && { value: JSON.parse(r.found) as T, checked: r.checked as number }
+    if (old && now - old.checked < days * 86400000) return old
+    const load1 = this.asking.get(key) as Promise<T> | undefined ?? load().finally(() => this.asking.delete(key))
+    this.asking.set(key, load1)
+    try { const value = await load1; db.insert('guidance', { key, found: JSON.stringify(value), checked: now }); return { value, checked: now } } catch (e) { if (old) return old; throw e }
+  }
+  async guidance(o: { title: string; pmid?: string; year?: string }, now = Date.now()): Promise<Guidance> {
+    const pmid = /^\d+$/.test(o.pmid ?? '') ? o.pmid! : '', topic = pmid ? this.core().db.get('select topic from reading where pmid=?', pmid)?.topic ?? '' : '', c = conditionOf(o.title, topic), none = { topic: c?.name ?? '', since: '', list: [], checked: now }
+    if (!c) return { ...none, state: 'topic' }
+    const year = o.year?.match(/\b(19|20)\d\d\b/)?.[0] ?? '', since = (pmid ? (await this.kept(`date:${pmid}`, 3650, async () => { const d = await this.pubmed.published(pmid); if (!d && !year) throw new Error('PubMed has no date for this article.'); return d }, now)).value : '') || year
+    if (!since) return { ...none, state: 'date' }
+    const { value, checked } = await this.kept(`${RULES}:${c.name}`, 7, () => this.pubmed.guidelines(c), now), list = newer(c, value, since, o.title, new Date(now)).filter(g => !pmid || g.pmid !== pmid)
+    return { state: list.length ? 'newer' : 'none', topic: c.name, since, list, checked }
   }
 
   async addPaper(pmid: string): Promise<{ id: number; full: boolean; existed: boolean }> {

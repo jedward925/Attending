@@ -260,6 +260,12 @@ try {
     await p.locator('.papers details[open]').getByRole('button', { name: 'Add to library' }).click(); await p.getByText(/Already in your library|full text/).first().waitFor()
     await p.locator('.papers details[open]').getByRole('button', { name: 'Open in library' }).click(); await p.getByText('We gave diuretics').waitFor()
   })
+  await step('an opened article says when a newer guideline exists', async () => {
+    const id = (await call('createItem', 'article', { title: 'Heart failure: A Review', source: { year: '2022', journal: 'JAMA' } })).value; await p.evaluate(i => { location.hash = '#/item/' + i }, id)
+    const b = p.locator('.entry .banner'); await b.getByText('Newer guidance on heart failure').waitFor(); assert.deepEqual(await b.locator('li b').allInnerTexts(), ['2026 ESC Guidelines for the management of heart failure']); await shot('43-newer-guidance')
+    const none = (await call('createItem', 'article', { title: 'Gout: A Review', source: { year: '2024' } })).value; await p.evaluate(i => { location.hash = '#/item/' + i }, none); await p.getByText('No newer guideline on gout was found').waitFor(); assert.equal(await p.locator('.banner').count(), 0); await shot('44-no-newer-guidance')
+    await call('trashItem', id, true); await call('trashItem', none, true)
+  })
   await step('OpenEvidence opens in the app and its answer is checked', async () => {
     await p.locator('.rail').getByRole('button', { name: 'Ask', exact: true }).click(); await p.getByRole('radio', { name: 'OpenEvidence' }).click()
     await p.locator('.oebar', { hasText: '127.0.0.1' }).waitFor()

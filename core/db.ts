@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 
-export const SCHEMA_VERSION = 4
+export const SCHEMA_VERSION = 5
 
 const V1 = `
 create table settings(key text primary key, value text not null);
@@ -37,6 +37,7 @@ create table portions(id integer primary key, review_id integer not null, item_i
 create index portions_review on portions(review_id);
 `
 const V4 = `create table fills(item_id integer not null, key text not null, html text not null, lines text not null, model text not null, made integer not null, primary key(item_id, key)) without rowid;`
+const V5 = 'create table guidance(key text primary key, found text not null, checked integer not null) without rowid;'
 
 export class Db {
   sql: DatabaseSync
@@ -51,6 +52,7 @@ export class Db {
     if (v < 2) this.tx(() => { this.sql.exec(V2); this.sql.exec('pragma user_version=2') })
     if (v < 3) this.tx(() => { this.sql.exec(V3); this.sql.exec('pragma user_version=3') })
     if (v < 4) this.tx(() => { this.sql.exec(V4); this.sql.exec('pragma user_version=4') })
+    if (v < 5) this.tx(() => { this.sql.exec(V5); this.sql.exec('pragma user_version=5') })
   }
   private stmt(q: string) {
     let s = this.cache.get(q)

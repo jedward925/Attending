@@ -8,6 +8,7 @@ import { PROVIDERS } from '../core/ai/names.ts'
 import type { Web } from './oe.ts'
 import { PubMed, type Kind } from '../core/pubmed.ts'
 import { Tasks } from '../core/ai/tasks.ts'
+import { CONDITIONS } from '../core/guidelines.ts'
 
 type Outside = Exclude<ProviderId, 'local'>
 export type AiEvent = { kind: 'status' } | { kind: 'text' | 'stage'; job: string; text: string } | { kind: 'progress'; job: string; done: number; of: number } | { kind: 'web'; web: Web } | { kind: 'filled'; item: number } | { kind: 'clipped'; item: number; title: string; status: string }
@@ -92,6 +93,8 @@ export function createAi(core: () => Core, dir: string, memoryOnly: boolean, vis
     brain: (system: string) => tasks.brain(system),
     writePage: (id: string, system: string) => job(id, s => tasks.writePage(system, s, text => send({ kind: 'text', job: id, text }))),
     papers: (query: string, kind: Kind) => pubmed.browse(query, kind, 15),
+    guidance: (o: Parameters<Tasks['guidance']>[0]) => tasks.guidance(o),
+    openYearly: (org: string) => { const u = CONDITIONS.find(c => c.yearly?.org === org)?.yearly?.url; if (u) visit(u) },
     addPaper: (pmid: string) => tasks.addPaper(pmid),
     openPaper: (pmid: string) => { if (/^\d+$/.test(pmid)) visit(`https://pubmed.ncbi.nlm.nih.gov/${pmid}/`) },
     draft: (id: string, o: Parameters<Tasks['draft']>[0]) => job(id, s => tasks.draft(o, s, (done, of) => send({ kind: 'progress', job: id, done, of }))),

@@ -16,6 +16,7 @@ A free Mac app for learning medicine. Your notes, diagnostic schemas, illness sc
 - **Review synthesis.** Pick a topic or an organ system and the app gathers the matching portions of your notes, sorted by theme. Choose which to keep and they become one review page. Your words are copied exactly, each portion links to its note, and the page offers to update when a note changes. Review pages can be saved as PDFs.
 - **Home page.** Your due cards come first, then recommended reading in two short lists: articles that strengthen topics you have notes on, starting with the ones you may be forgetting, and reviews that fill in topics you have not studied yet. These come only from NEJM, JAMA and The Lancet, and new ones are looked up about once a day when you open the page.
 - **Recommended reading.** Recent guidelines, reviews and trials from NEJM, JAMA and The Lancet, and from other journals only when those three have nothing new, for the topics in your notes, and for common internal medicine topics you have not studied yet. Only topic names are sent.
+- **Newer guidance.** When you open an article, a banner lists official guidelines and definitions on that disease that came out after it, from the societies that write them, such as ACC/AHA, ESC, IDSA, KDIGO and ACR. It covers more than 100 conditions and reads PubMed, so it can miss a guideline that PubMed does not label clearly.
 - **Learn.** A lesson on any topic, written from your library and current PubMed abstracts, with numbered sources. It also suggests lessons on what you are forgetting.
 - **Second brain.** A map of everything you have saved. Click a dot to see what it connects to. It is built automatically from your links, organ systems, and the ideas entries and cards share. Each organ system also has a page that pulls together what you know, with a source for each line.
 - **PubMed.** Search for articles and save them. When the full text is free, it is saved for reading offline.
@@ -52,7 +53,7 @@ In the app, open Settings and choose Set up under Save from Chrome. Then, once, 
 
 ## Your data
 
-The library is in `~/Library/Application Support/Attending/Library`. A backup is saved every day, the last 30 are kept, and you can copy each one to a second folder. The app sends nothing anywhere unless you download a model, search PubMed, look for reading (the home page does this by itself about once a day, and sends only topic names), sort saved articles by type, fill in an article saved without its PDF, use OpenEvidence, or connect an outside service.
+The library is in `~/Library/Application Support/Attending/Library`. A backup is saved every day, the last 30 are kept, and you can copy each one to a second folder. The app sends nothing anywhere unless you download a model, search PubMed, look for reading (the home page does this by itself about once a day, and sends only topic names), sort saved articles by type, open an article (the check for newer guidelines sends its PubMed ID and the name of the condition), fill in an article saved without its PDF, use OpenEvidence, or connect an outside service.
 
 The Chrome button looks at a page only when you click it, and it hands the article to the app on your Mac and to nothing else. The app then looks the article up on PubMed for its details.
 

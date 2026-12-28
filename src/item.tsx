@@ -15,6 +15,7 @@ import type { NoteDraft } from './noteform.tsx'
 import { ReviewState, SavePdf } from './review.tsx'
 import { swapTag } from './reading.tsx'
 import { Recap, StudyPick } from './papers.tsx'
+import { Guidance } from './guidance.tsx'
 
 export const pending = new Set<() => Promise<unknown>>()
 
@@ -96,6 +97,7 @@ export function ItemPage({ id, q, onCard, settings, change }: { id: number; q: U
         <div className="meta"><Systems value={it.systems} onChange={systems => edit({ systems })} /><Specialty value={it.specialty} onChange={specialty => edit({ specialty })} />{reading && <StudyPick value={it.source.study ?? loaded.study} onChange={study => edit({ source: { ...it.source, study } })} />}
           <button className="chip" onClick={auto} title="Fill in organ system and specialty from the text"><Wand2 size={13} />Suggest</button><Tags value={it.tags} onChange={tags => edit({ tags })} /></div>
         {(it.kind === 'article' || (it.kind === 'case' && Object.keys(it.source).some(k => k !== 'notion' && k !== 'study'))) && <details className="cite" open={!cited}><summary>{cited || 'Where it was published'}</summary><div className="source">{SOURCE.map(([k, n]) => <label key={k}>{n}<input value={it.source[k] ?? ''} onChange={e => edit({ source: { ...it.source, [k]: e.target.value } })} /></label>)}</div></details>}
+        {it.kind === 'article' && loaded.title && <Guidance title={loaded.title} pmid={s0.pmid} year={s0.year} />}
         {recap.length > 0 && <section className="recap" aria-label="In short"><div className="row apart"><h2>In short</h2><button className="icon" aria-label="Remove this summary" title="Remove this summary" onClick={async () => { await attempt(api.dropRecap(id)); refresh() }}><X size={15} /></button></div><Recap id={id} lines={recap} file={!!file} /></section>}
         {it.kind === 'case' && !file && <p className="notice small">Leave out names, dates, record numbers and anything else that could identify a patient.</p>}
         {reading && busyFill && <div className="notice row"><progress value={busyFill.done} max={busyFill.of} aria-label="Filling in the sections" /><span className="grow">{busyFill.done && busyFill.done === busyFill.of - 1 ? 'Checking each line against the paper' : 'Reading the paper and filling in the sections'}</span><button onClick={() => ai.cancel(busyFill.job)}>Stop</button></div>}

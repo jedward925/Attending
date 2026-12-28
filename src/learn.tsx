@@ -4,6 +4,7 @@ import type { Settings } from '../core/core.ts'
 import type { Passage } from '../core/ai/tasks.ts'
 import type { Level } from '../core/ai/topics.ts'
 import type { Kind, Paper } from '../core/pubmed.ts'
+import { Guidance } from './guidance.tsx'
 import { ai, api, attempt, go, refresh, toast, useData } from './api.ts'
 import { Answer, Gate, hear, jobId, keep, Levels, Sources, store, useAi } from './ai.tsx'
 import { ago, Dialog } from './ui.tsx'
@@ -54,11 +55,12 @@ export function LearnPage({ settings, change, onCard }: { settings: Settings; ch
   )
 }
 
-export const PaperRow = ({ p, children, about }: { p: Paper; children: ReactNode; about?: ReactNode }) => (
-  <details><summary><b>{p.title}</b><small>{about ?? <>{[p.authors.split(', ').slice(0, 1).join() + (p.authors.includes(',') ? ' et al.' : ''), p.journal, p.year].filter(Boolean).join(', ')}{p.pmcid ? '. Free full text' : ''}</>}</small></summary>
+export const PaperRow = ({ p, children, about, leave }: { p: Paper; children: ReactNode; about?: ReactNode; leave?: () => void }) => { const [open, setOpen] = useState(false); return (
+  <details onToggle={e => { if (e.currentTarget.open) setOpen(true) }}><summary><b>{p.title}</b><small>{about ?? <>{[p.authors.split(', ').slice(0, 1).join() + (p.authors.includes(',') ? ' et al.' : ''), p.journal, p.year].filter(Boolean).join(', ')}{p.pmcid ? '. Free full text' : ''}</>}</small></summary>
+    {open && <Guidance title={p.title} pmid={p.pmid} year={p.year} leave={leave} />}
     {p.abstract.map((a, i) => <p key={i}>{a.label && <b>{a.label}. </b>}{a.text}</p>)}{!p.abstract.length && <p className="quiet">PubMed has no abstract for this one.</p>}
     <div className="row">{children}<button onClick={() => ai.openPaper(p.pmid)}><ExternalLink size={14} />PubMed</button></div></details>
-)
+) }
 const KINDS: [Kind, string][] = [['best', 'Reviews, guidelines and trials'], ['guideline', 'Guidelines only'], ['trial', 'Randomized trials only'], ['any', 'Everything']]
 export function PaperSearch({ onClose }: { onClose: () => void }) {
   const [t, setT] = useState(''), [kind, setKind] = useState<Kind>('best'), [busy, setBusy] = useState(''), [list, setList] = useState<Paper[] | null>(null), [added, setAdded] = useState<Record<string, number>>({})
@@ -69,7 +71,7 @@ export function PaperSearch({ onClose }: { onClose: () => void }) {
       <form className="row" onSubmit={e => { e.preventDefault(); run() }}><input data-focus type="search" className="grow" aria-label="Search PubMed" placeholder="For example: SGLT2 inhibitors acute heart failure" value={t} onChange={e => setT(e.target.value)} /><select aria-label="Type of article" value={kind} onChange={e => { const k = e.target.value as Kind; setKind(k); run(k) }}>{KINDS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select><button className="primary" disabled={!!busy || !t.trim()}><Search size={15} />{busy === 'search' ? 'Searching…' : 'Search'}</button></form>
       {!list && <p className="quiet small">Results from NEJM, JAMA and The Lancet come first, then other journals on PubMed.</p>}
       {list && !list.length && <p className="quiet">Nothing matched. Try fewer words, or choose Everything.</p>}
-      <div className="papers">{list?.map(p => <PaperRow key={p.pmid} p={p}>{added[p.pmid] ? <button onClick={() => { onClose(); go('item/' + added[p.pmid]) }}>Open in library</button> : <button className="primary" disabled={!!busy} onClick={() => add(p)}><Plus size={15} />{busy === p.pmid ? 'Saving…' : 'Add to library'}</button>}</PaperRow>)}</div>
+      <div className="papers">{list?.map(p => <PaperRow key={p.pmid} p={p} leave={onClose}>{added[p.pmid] ? <button onClick={() => { onClose(); go('item/' + added[p.pmid]) }}>Open in library</button> : <button className="primary" disabled={!!busy} onClick={() => add(p)}><Plus size={15} />{busy === p.pmid ? 'Saving…' : 'Add to library'}</button>}</PaperRow>)}</div>
     </Dialog>
   )
 }
