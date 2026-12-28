@@ -27,3 +27,10 @@ export function gap(ms: number): string {
 }
 export const tagList = (s: string) => s.split(' ').filter(Boolean)
 export const tagText = (t: string[]) => t.length ? ' ' + [...new Set(t.map(x => x.trim().replace(/\s+/g, '_')).filter(Boolean))].join(' ') + ' ' : ''
+export function unbreak(text: string, around: string): string {
+  const all = around.toLowerCase()
+  return text.replace(/(\p{L}+)[-\u00ad\u2010][ \t]*\n\s*(\p{Ll}+)/gu, (_, a: string, b: string) => {
+    const seen = (w: string) => all.split(/[^\p{L}-]+/u).some(x => x === w || x.startsWith(w + '-') || x.endsWith('-' + w))
+    return !seen((a + b).toLowerCase()) && seen(`${a}-${b}`.toLowerCase()) ? `${a}-${b}` : a + b
+  }).replace(/([\p{L}\p{N}][-\u2010])[ \t]*\n\s*(?=[\p{L}\p{N}])/gu, '$1').replace(/\s+/g, ' ').trim()
+}

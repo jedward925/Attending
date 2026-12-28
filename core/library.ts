@@ -1,5 +1,5 @@
 import type { Db } from './db.ts'
-import type { FileRow, Fill, FillLine, Item, ItemKind, ItemPatch, ItemSummary, Section, Source, TreeNode } from './types.ts'
+import type { FileRow, Fill, FillLine, Item, ItemKind, ItemPatch, ItemSummary, Mark, MarkColor, Section, Source, TreeNode } from './types.ts'
 import { kindOf } from './taxonomy.ts'
 import { strip, tagList, tagText } from './util.ts'
 import { studyOf, type Study } from './studies.ts'
@@ -8,6 +8,7 @@ const treeText = (t: TreeNode[]): string => t.map(n => n.text + ' ' + treeText(n
 const READ = (k: ItemKind) => k === 'case' || k === 'article'
 const blank = (html: string) => !strip(html) && !/<(img|table)/.test(html)
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const COLORS: MarkColor[] = ['yellow', 'green', 'blue', 'pink']
 export const lineHtml = (item: number, key: string, lines: FillLine[]) => lines.length ? `<ul>${lines.map((l, i) => `<li><p>${esc(l.text)} <a href="#/item/${item}?page=${l.page}&amp;line=${key}.${i}">${l.page ? `p. ${l.page}` : 'source'}</a></p></li>`).join('')}</ul>` : ''
 
 export class Library {
@@ -139,7 +140,7 @@ export class Library {
   destroy(id: number): string[] {
     return this.db.tx(() => {
       const stored = this.db.all('select stored s from files where item_id=?', id).map(r => r.s)
-      for (const q of ['delete from files where item_id=?', 'delete from item_systems where item_id=?', 'delete from links where from_id=?', 'delete from links where to_id=?', 'delete from portions where review_id=?', 'delete from fills where item_id=?', 'update notes set item_id=null where item_id=?', 'delete from items where id=?']) this.db.run(q, id)
+      for (const q of ['delete from marks where file_id in (select id from files where item_id=?)', 'delete from files where item_id=?', 'delete from item_systems where item_id=?', 'delete from links where from_id=?', 'delete from links where to_id=?', 'delete from portions where review_id=?', 'delete from fills where item_id=?', 'update notes set item_id=null where item_id=?', 'delete from items where id=?']) this.db.run(q, id)
       this.index(id)
       return stored
     })
@@ -154,7 +155,7 @@ export class Library {
     for (const m of html.matchAll(/href="#\/item\/(\d+)"/g)) if (+m[1] !== id) this.db.run('insert or ignore into links(from_id, to_id) values(?,?)', id, +m[1])
     if (it.trashed) return
     const files = this.db.all('select name, text from files where item_id=?', id)
-    this.db.run(`insert into search(kind, ref, title, body) values('item', ?, ?, ?)`, id, it.title, [it.topic, it.tags.join(' ').replace(/[_:]+/g, ' '), strip(html), treeText(it.tree), Object.entries(it.source).filter(([k]) => k !== 'clip').map(x => x[1]).join(' '), ...files.map(f => f.name + ' ' + f.text)].join(' '))
+    this.db.run(`insert into search(kind, ref, title, body) values('item', ?, ?, ?)`, id, it.title, [it.topic, it.tags.join(' ').replace(/[_:]+/g, ' '), strip(html), treeText(it.tree), Object.entries(it.source).filter(([k]) => k !== 'clip').map(x => x[1]).join(' '), ...this.db.all('select note from marks where file_id in (select id from files where item_id=?)', id).map(m => m.note), ...files.map(f => f.name + ' ' + f.text)].join(' '))
   }
   list(f: { kind?: ItemKind | 'papers'; system?: string; specialty?: string; trashed?: boolean; sort?: 'modified' | 'title' } = {}): ItemSummary[] {
     const where = [f.trashed ? 'i.trashed>0' : 'i.trashed=0'], a: any[] = []
@@ -182,10 +183,34 @@ export class Library {
   removeFile(id: number): string {
     const f = this.db.get('select * from files where id=?', id)
     if (!f) return ''
+    this.db.run('delete from marks where file_id=?', id)
     this.db.run('delete from files where id=?', id)
     this.index(f.item_id)
     return f.stored
   }
+  marks(itemId: number): Mark[] {
+    return this.db.all('select m.*, n.id card from marks m join files f on f.id=m.file_id left join notes n on n.id=m.note_id where f.item_id=? order by m.file_id, m.page, m.y, m.id', itemId)
+      .map(m => ({ id: m.id, fileId: m.file_id, page: m.page, y: m.y, rects: JSON.parse(m.rects), quote: m.quote, color: m.color, note: m.note, cardId: m.card ?? 0 }))
+  }
+  private owner(fileId: number): number { const f = this.db.get('select item_id i from files where id=?', fileId); if (!f) throw new Error('That file is missing.'); return f.i }
+  addMark(m: Omit<Mark, 'id' | 'cardId'> & { id?: number; cardId?: number }): number {
+    const item = this.owner(m.fileId), unit = (n: number) => Math.min(1, Math.max(0, +n || 0)), free = m.id && !this.db.get('select 1 x from marks where id=?', m.id)
+    const rects = m.rects.map(r => ({ x: unit(r.x), y: unit(r.y), w: unit(r.w), h: unit(r.h) })).filter(r => r.w && r.h)
+    return this.db.tx(() => {
+      const id = this.db.run('insert into marks(id, file_id, page, y, rects, quote, color, note, note_id, created) values(?,?,?,?,?,?,?,?,?,?)', free ? m.id : null, m.fileId, m.page, unit(m.y), JSON.stringify(rects), m.quote, COLORS.includes(m.color) ? m.color : COLORS[0], m.note, m.cardId ?? 0, this.now())
+      if (m.note) this.index(item)
+      return id
+    })
+  }
+  setMark(id: number, p: { note?: string; color?: MarkColor; cardId?: number }) {
+    const m = this.db.get('select * from marks where id=?', id)
+    if (!m) return
+    this.db.tx(() => {
+      this.db.run('update marks set note=?, color=?, note_id=? where id=?', p.note ?? m.note, p.color && COLORS.includes(p.color) ? p.color : m.color, p.cardId ?? m.note_id, id)
+      if (p.note !== undefined && p.note !== m.note) this.index(this.owner(m.file_id))
+    })
+  }
+  dropMark(id: number) { const m = this.db.get('select * from marks where id=?', id); if (m) this.db.tx(() => { this.db.run('delete from marks where id=?', id); if (m.note) this.index(this.owner(m.file_id)) }) }
   search(q: string, limit = 40): { kind: 'item' | 'card'; ref: number; title: string; snippet: string; itemKind?: ItemKind }[] {
     const terms = q.toLowerCase().match(/[\p{L}\p{N}]+/gu)
     if (!terms?.length) return []

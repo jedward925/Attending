@@ -25,6 +25,7 @@ export const native = {
   savePdf: (name: string) => window.bridge.native('savePdf', [name]).then(unwrap) as Promise<string>,
 }
 
+export const pending = new Set<() => Promise<unknown>>()
 const listeners = new Set<() => void>()
 export const refresh = () => listeners.forEach(l => l())
 export function useData<T>(load: () => Promise<T>, deps: unknown[]): [T | undefined, () => void, string] {

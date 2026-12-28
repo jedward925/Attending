@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, BookOpenCheck, FileText, X, Pin, PinOff, Plus, Sparkles, Trash2, Wand2, Play } from 'lucide-react'
 import { kindOf } from '../core/taxonomy.ts'
 import { strip } from '../core/util.ts'
-import type { Item, ItemPatch, Source } from '../core/types.ts'
-import { ai, api, attempt, go, refresh, toast, useData } from './api.ts'
+import type { Item, ItemPatch, Mark, Source } from '../core/types.ts'
+import { ai, api, attempt, go, pending, refresh, toast, useData } from './api.ts'
 import { Confirm, KindIcon, plural, Specialty, Systems, Tags } from './ui.tsx'
 import { RichText } from './editor.tsx'
 import { TreeEditor } from './tree.tsx'
@@ -16,8 +16,7 @@ import { ReviewState, SavePdf } from './review.tsx'
 import { swapTag } from './reading.tsx'
 import { Recap, StudyPick } from './papers.tsx'
 import { Guidance } from './guidance.tsx'
-
-export const pending = new Set<() => Promise<unknown>>()
+import { cardFrom, MarkList } from './marks.tsx'
 
 export async function addPdf(itemId: number, f: File) {
   const id = await attempt(async () => api.attach(itemId, f.name, new Uint8Array(await f.arrayBuffer())))
@@ -43,6 +42,7 @@ export function ItemPage({ id, q, onCard, settings, change }: { id: number; q: U
   const [fileId, setFileId] = useState(0), [branch, setBranch] = useState(false)
   const [cards] = useData(() => api.browse(`item:${id}`), [id])
   const [near] = useData(() => api.near(id), [id]), model = useAi(), fills = filling.use(), all = fillingAll.use()
+  const [marks, reloadMarks] = useData(() => api.marks(id), [id]), [jump, setJump] = useState<{ id: number } | null>(null), [drop, setDrop] = useState(0)
   const [peek, setPeek] = useState(0), [shown, setShown] = useState(false), [sure, setSure] = useState(false)
   const patch = useRef<Patch>({}), timer = useRef(0), input = useRef<HTMLInputElement>(null)
   useEffect(() => { if (loaded) setIt(x => x?.id === id ? lay(loaded, patch.current) : loaded) }, [loaded])
@@ -65,6 +65,9 @@ export function ItemPage({ id, q, onCard, settings, change }: { id: number; q: U
   const file = loaded.files.find(f => f.id === fileId) ?? loaded.files[0]
   const defaults = { itemId: id, systems: it.systems, specialty: it.specialty }
   const make = () => { const s = getSelection(), text = s?.toString().trim() ?? ''; const inside = !!s?.anchorNode?.parentElement?.closest('.entry'); onCard({ ...defaults, ...(text && inside ? { type: 'cloze', fields: { text: `<p>${text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n+/g, '</p><p>')}</p>` }, quote: '' } : {}) }) }
+  const cardOf = (m: Mark, step = '', more?: () => void) => m.cardId ? onCard({ id: m.cardId }) : onCard({ ...defaults, ...cardFrom(m, loaded.files.find(f => f.id === m.fileId)?.name ?? 'PDF'), markId: m.id, step, onSaved: async n => { await attempt(api.setMark(m.id, { cardId: n })); reloadMarks(); more?.() }, onSkip: more })
+  const cardsFrom = (l: Mark[], i = 0) => { if (l[i]) cardOf(l[i], l.length > 1 ? `${i + 1} of ${l.length}` : '', i + 1 < l.length ? () => cardsFrom(l, i + 1) : undefined) }
+  const removeFile = async (f: number) => { await attempt(api.removeFile(f)); reload(); reloadMarks() }
   const auto = async () => { const r = await api.suggest([it.topic, ...it.sections.map(s => strip(s.html))].join(' '), it.title); if (!r.systems.length && !r.specialty) return toast('There is not enough text to suggest from yet.'); edit({ systems: r.systems.length ? r.systems : it.systems, specialty: r.specialty || it.specialty }) }
   const trash = async () => { await flush(); await attempt(api.trashItem(id, true)); refresh(); go('library'); toast('Moved to trash', { label: 'Undo', run: async () => { await attempt(api.trashItem(id, false)); refresh(); go('item/' + id) } }) }
   const attach = async (f?: File) => { if (!f) return; const r = await addPdf(id, f); if (r && !it.title && r.title) edit({ title: r.title }); reload() }
@@ -108,17 +111,19 @@ export function ItemPage({ id, q, onCard, settings, change }: { id: number; q: U
         {reading && file && found.length > 0 && <div className="mine"><h3>Your notes on this</h3><div className="chips">{found.map(m => <button key={m.id} className={'chip' + (peek === m.id ? ' on' : '')} aria-pressed={peek === m.id} title={m.linked ? m.why : `Both mention ${m.why}`} onClick={() => setPeek(p => p === m.id ? 0 : m.id)}><KindIcon kind={m.kind} size={14} />{m.title}</button>)}</div></div>}
         {it.kind === 'schema' && (it.tree.length || branch || !it.sections.some(s => s.html) ? <TreeEditor tree={it.tree} onChange={tree => edit({ tree })} /> : <div className="treebtn"><button onClick={() => setBranch(true)}><Plus size={15} />Add a branching diagram</button></div>)}
         {it.sections.map(s => covered(s.key) ? s.key === it.sections.find(x => covered(x.key))!.key && <div className="cover" key="cover"><p>The differential, diagnosis and teaching points are filled in. They stay hidden while this case is on your reading list.</p><button onClick={() => setShown(true)}>Show them</button></div> : <section key={id + s.key} className="part">{it.sections.length > 1 && <h2>{s.label}{auto1.some(f => f.key === s.key) && <small>From {source}</small>}</h2>}<RichText html={s.html} label={s.label} placeholder={it.sections.length > 1 ? '' : 'Start writing'} onChange={html => edit({ parts: { [s.key]: html } })} /></section>)}
+        <MarkList marks={marks ?? []} files={loaded.files} onJump={m => { setFileId(m.fileId); setPeek(0); setJump({ id: m.id }) }} onCard={m => cardOf(m)} onAll={cardsFrom} />
         <footer className="related">
-          <div><h3>Files</h3>{loaded.files.map(f => <div className="row" key={f.id}><button className="plain" onClick={() => setFileId(f.id)}><FileText size={15} />{f.name}</button><button className="icon" aria-label={`Remove ${f.name}`} onClick={async () => { await attempt(api.removeFile(f.id)); reload() }}><Trash2 size={14} /></button></div>)}
+          <div><h3>Files</h3>{loaded.files.map(f => <div className="row" key={f.id}><button className="plain" onClick={() => setFileId(f.id)}><FileText size={15} />{f.name}</button><button className="icon" aria-label={`Remove ${f.name}`} onClick={() => marks?.some(m => m.fileId === f.id) ? setDrop(f.id) : removeFile(f.id)}><Trash2 size={14} /></button></div>)}
             <button onClick={() => input.current?.click()}><Plus size={15} />Add PDF</button><input ref={input} type="file" accept="application/pdf" hidden onChange={e => { attach(e.target.files?.[0]); e.target.value = '' }} /></div>
           <div><h3>Cards from this entry</h3>{cards?.rows.slice(0, 8).map(c => <button className="plain clip" key={c.id} onClick={() => onCard({ id: c.note_id })}>{c.question}</button>)}
             {cards && cards.total > 0 ? <div className="row"><button onClick={() => go(`study?item=${id}`)}><Play size={14} />Study these</button><button onClick={() => go(`browse?q=item:${id}`)}>See {plural(cards.total, 'card')}</button></div> : <p className="quiet">None yet.</p>}</div>
           <div><h3>Linked from</h3>{loaded.backlinks.map(b => <button className="plain clip" key={b.id} onClick={() => go('item/' + b.id)}><KindIcon kind={b.kind} size={15} />{b.title || 'Untitled'}</button>)}{!loaded.backlinks.length && <p className="quiet">No other entry links here.</p>}</div>
         </footer>
       </div>
-      {file && <div className="pane"><PdfView key={file.id} file={file} spot={spot} onQuote={(text, page) => onCard({ ...defaults, type: 'cloze', fields: { text: `<p>${text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`, extra: '' }, quote: `${file.name}, page ${page}` })} onDraft={text => setDraft({ text })} />{peek > 0 && <Peek id={peek} onClose={() => setPeek(0)} />}</div>}
+      {file && <div className="pane"><PdfView key={file.id} file={file} spot={spot} marks={marks?.filter(m => m.fileId === file.id) ?? []} reload={reloadMarks} jump={jump} onMark={m => cardOf(m)} onQuote={(text, page) => onCard({ ...defaults, type: 'cloze', fields: { text: `<p>${text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`, extra: '' }, quote: `${file.name}, page ${page}` })} onDraft={text => setDraft({ text })} />{peek > 0 && <Peek id={peek} onClose={() => setPeek(0)} />}</div>}
       {!file && side && <aside className="beside" aria-label="Related entries">{peek ? <Peek id={peek} onClose={() => setPeek(0)} /> : reading ? <Matches title="Your notes on this" list={found} onPick={setPeek} /> : <><Matches title="Related cases" list={found.filter(m => m.kind === 'case')} onPick={setPeek} /><Matches title="Related articles" list={found.filter(m => m.kind === 'article')} onPick={setPeek} /></>}</aside>}
       {sure && <Confirm title="Fill this in with your connected service?" body="The text of this paper, and sometimes your notes on it, will be sent to the service you connected. It may charge you for it. The free model does this on your Mac at no cost." action="Send and fill in" onClose={() => setSure(false)} onYes={refill} />}
+      {drop > 0 && <Confirm title="Remove this PDF?" body="Your highlights and comments on it will be deleted too. Cards you made from them stay." action="Remove" onClose={() => setDrop(0)} onYes={() => removeFile(drop)} />}
       {draft && <DraftDialog itemId={id} title={it.title} text={draft.text} settings={settings} change={change} onClose={() => setDraft(null)} />}
     </div>
   )

@@ -8,6 +8,7 @@ A free Mac app for learning medicine. Your notes, diagnostic schemas, illness sc
 - **Cards.** Fill in the blank, question and answer, both directions, and image labels. Scheduling uses FSRS, the same algorithm as Anki. You can copy decks from Anki with their review history. Your Anki collection is only read, never changed.
 - **Filled-in cases and articles.** The model reads the PDF of a case or article and fills in its empty sections. Every line links to its page and highlights the sentence behind it. Lines whose numbers or wording are not in the paper are left out, and your own writing is never changed.
 - **Full-window reading.** Read any PDF across the whole app window, and select text there to make cards.
+- **Highlights and margin comments.** Highlight a PDF in four colors and write comments in the margin beside a passage or anywhere on the page. Any comment or highlight can become a card, one at a time or all in a row. They are kept in your library, can be searched, and never change the PDF file.
 - **Sorted by type.** Articles and cases are grouped into review articles, case records and case series, and research, with randomized trials, systematic reviews and meta-analyses apart. The type comes from PubMed or the first page of the paper, and you can change it.
 - **In short.** A paper you have marked as read opens with up to three lines that remind you what was in it, each linked to its page.
 - **Related entries.** A case or article shows your notes on the same subject, and a note shows related cases and articles beside it.

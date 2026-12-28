@@ -19,6 +19,10 @@ export interface Fill { key: string; lines: FillLine[]; model: string; made: num
 export type ItemPatch = Pick<Item, 'id'> & Partial<Item> & { parts?: Record<string, string> }
 export interface FileRow { id: number; item_id: number; name: string; stored: string; pages: number; has_text: number }
 
+export type MarkColor = 'yellow' | 'green' | 'blue' | 'pink'
+export interface MarkRect { x: number; y: number; w: number; h: number }
+export interface Mark { id: number; fileId: number; page: number; y: number; rects: MarkRect[]; quote: string; color: MarkColor; note: string; cardId: number }
+
 export interface DeckOptions {
   newPerDay: number; reviewsPerDay: number; learningSteps: number[]; relearningSteps: number[]; retention: number
   maxInterval: number; leechThreshold: number; leechSuspend: boolean; burySiblings: boolean; newOrder: 'added' | 'random'; weights: number[] | null

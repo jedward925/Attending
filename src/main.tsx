@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BarChart3, BookOpenCheck, CalendarDays, GraduationCap, Layers, Library, MessageCircleQuestion, Search, Settings as Gear, SquareStack, Table2, Waypoints } from 'lucide-react'
 import type { Settings } from '../core/core.ts'
-import { api, attempt, go, native, setToaster, useRoute } from './api.ts'
+import { api, attempt, go, native, setToaster, useRoute, pending } from './api.ts'
 import { Dialog, KindIcon } from './ui.tsx'
 import { TodayPage } from './today.tsx'
 import { LibraryPage, NewEntry } from './library.tsx'
-import { ItemPage, pending } from './item.tsx'
+import { ItemPage } from './item.tsx'
 import { ComparePage } from './compare.tsx'
 import { DecksPage } from './decks.tsx'
 import { StudyPage } from './study.tsx'
@@ -61,7 +61,7 @@ function App() {
             : page === 'review' ? <ReviewPage q={q} /> : page === 'reading' ? <ReadingPage /> : page === 'drafts' ? <DraftsPage onCard={edit} />
             : page === 'progress' ? <StatsPage /> : page === 'settings' ? <SettingsPage settings={settings} change={change} reload={() => api.settings().then(setSettings)} /> : <TodayPage {...grouping} onNew={() => setEntry({})} onCard={() => setDraft({})} />}
       </div>
-      {draft && <NoteForm draft={draft} onClose={() => setDraft(null)} />}
+      {draft && <NoteForm key={draft.markId ?? 0} draft={draft} onClose={() => setDraft(null)} />}
       {entry && <NewEntry preset={entry} onClose={() => setEntry(null)} />}
       {search && <Find onClose={() => setSearch(false)} onCard={id => { setSearch(false); edit({ id }) }} />}
       <div className="toasts" role="status" popover="manual" ref={el => { if (el && note) { try { el.hidePopover() } catch {} el.showPopover() } }}>{note && <div key={note.n} className={note.bad ? 'bad' : ''}>{note.m}{note.act && <button onClick={() => { const a = note.act!; setNote(null); a.run() }}>{note.act.label}</button>}</div>}</div>

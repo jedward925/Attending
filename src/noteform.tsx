@@ -7,7 +7,7 @@ import { Dialog, Seg, Specialty, Systems, Tags } from './ui.tsx'
 import { RichText, storeImage } from './editor.tsx'
 import { boxes, CardFace, type Box } from './cardview.tsx'
 
-export interface NoteDraft { id?: number; type?: NoteType; fields?: Record<string, string>; itemId?: number | null; quote?: string; systems?: string[]; specialty?: string; tags?: string[] }
+export interface NoteDraft { id?: number; type?: NoteType; fields?: Record<string, string>; itemId?: number | null; quote?: string; systems?: string[]; specialty?: string; tags?: string[]; markId?: number; step?: string; onSaved?: (id: number) => void; onSkip?: () => void }
 const TYPES: [NoteType, string][] = [['cloze', 'Fill in the blank'], ['basic', 'Question and answer'], ['reversed', 'Both directions'], ['occlusion', 'Label an image']]
 const memory = { type: 'cloze' as NoteType, deck: 0, tags: [] as string[] }
 
@@ -41,7 +41,8 @@ export function NoteForm({ draft, onClose }: { draft: NoteDraft; onClose: () => 
     memory.type = type; memory.deck = deck; if (!draft.id) memory.tags = tags
     refresh()
     toast(draft.id ? 'Card saved' : r.duplicate ? 'Card added. You already have one that starts the same way.' : 'Card added', { label: 'Undo', run: undoLast })
-    if (!again) return onClose()
+    if (!again) { onClose(); return draft.onSaved?.(r.id) }
+    if (draft.markId) draft.onSaved?.(r.id)
     dirty.current = false
     setFields({}); setSystems(draft.systems ?? []); setSpecialty(draft.specialty ?? ''); setRound(x => x + 1)
   }
@@ -50,9 +51,9 @@ export function NoteForm({ draft, onClose }: { draft: NoteDraft; onClose: () => 
   const field = (k: string, label: string, placeholder: string, opt: { cloze?: boolean; focus?: boolean } = {}) => <div className="field" key={k + round + type}><span className="label">{label}</span><RichText html={fields[k] ?? ''} onChange={set(k)} label={label} placeholder={placeholder} cloze={opt.cloze} autoFocus={opt.focus} /></div>
   const ords = type === 'cloze' ? clozeNumbers(fields.text ?? '') : type === 'reversed' ? [0, 1] : type === 'occlusion' ? [...new Set(boxes(fields.shapes).map(b => b.n))] : [0]
   return (
-    <Dialog wide title={draft.id ? 'Edit card' : 'New card'} onClose={close} footer={leaving
+    <Dialog wide title={draft.id ? 'Edit card' : draft.step ? `New card from comment ${draft.step}` : 'New card'} onClose={close} footer={leaving
       ? <><span className="grow">Discard this card?</span><button onClick={() => setLeaving(false)}>Keep editing</button><button className="danger" onClick={onClose}>Discard</button></>
-      : <><span className="grow quiet">{ords.length > 1 ? `Makes ${ords.length} cards` : ''}</span><button onClick={() => setPreview(p => !p)} disabled={!ords.length}>{preview ? 'Back to editing' : 'Preview'}</button>{!draft.id && <button disabled={busy} onClick={() => save(true)}>Add and make another</button>}<button className="primary" disabled={busy} onClick={() => save(false)}>{draft.id ? 'Save' : 'Add card'}</button></>}>
+      : <><span className="grow quiet">{ords.length > 1 ? `Makes ${ords.length} cards` : ''}</span><button onClick={() => setPreview(p => !p)} disabled={!ords.length}>{preview ? 'Back to editing' : 'Preview'}</button>{draft.onSkip ? <button onClick={() => { onClose(); draft.onSkip!() }}>Skip</button> : !draft.id && <button disabled={busy} onClick={() => save(true)}>Add and make another</button>}<button className="primary" disabled={busy} onClick={() => save(false)}>{draft.id ? 'Save' : 'Add card'}</button></>}>
       {ready && <div onKeyDown={e => { if (e.metaKey && e.key === 'Enter') { e.preventDefault(); save(!draft.id) } }}>
         <div className="row apart">
           <Seg label="Card type" value={type} onChange={swap} options={TYPES} />

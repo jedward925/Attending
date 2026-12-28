@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 
-export const SCHEMA_VERSION = 5
+export const SCHEMA_VERSION = 6
 
 const V1 = `
 create table settings(key text primary key, value text not null);
@@ -38,6 +38,10 @@ create index portions_review on portions(review_id);
 `
 const V4 = `create table fills(item_id integer not null, key text not null, html text not null, lines text not null, model text not null, made integer not null, primary key(item_id, key)) without rowid;`
 const V5 = 'create table guidance(key text primary key, found text not null, checked integer not null) without rowid;'
+const V6 = `
+create table marks(id integer primary key, file_id integer not null, page integer not null, y real not null, rects text not null, quote text not null, color text not null, note text not null default '', note_id integer not null default 0, created integer not null);
+create index marks_file on marks(file_id);
+`
 
 export class Db {
   sql: DatabaseSync
@@ -53,6 +57,7 @@ export class Db {
     if (v < 3) this.tx(() => { this.sql.exec(V3); this.sql.exec('pragma user_version=3') })
     if (v < 4) this.tx(() => { this.sql.exec(V4); this.sql.exec('pragma user_version=4') })
     if (v < 5) this.tx(() => { this.sql.exec(V5); this.sql.exec('pragma user_version=5') })
+    if (v < 6) this.tx(() => { this.sql.exec(V6); this.sql.exec('pragma user_version=6') })
   }
   private stmt(q: string) {
     let s = this.cache.get(q)

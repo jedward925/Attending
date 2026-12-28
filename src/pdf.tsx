@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import * as pdfjs from 'pdfjs-dist'
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-import { ExternalLink, Maximize2, Minimize2, Minus, Plus } from 'lucide-react'
-import type { FileRow } from '../core/types.ts'
+import { ExternalLink, Layers, Maximize2, MessageSquarePlus, Minimize2, Minus, Plus, Sparkles, Trash2 } from 'lucide-react'
+import type { FileRow, Mark, MarkColor } from '../core/types.ts'
 import { api, attempt, native } from './api.ts'
+import { Inks, Margin, markAt, partsOf, removeMark, Swatches, type Hands, type NewMark, type Part } from './marks.tsx'
 
 pdfjs.GlobalWorkerOptions.workerSrc = worker
 const open = (stored: string) => pdfjs.getDocument({ url: '/files/' + stored, cMapUrl: '/pdf/cmaps/', cMapPacked: true, standardFontDataUrl: '/pdf/standard_fonts/', wasmUrl: '/pdf/wasm/' })
@@ -32,15 +33,17 @@ function light(layer: HTMLElement, quote: string): HTMLElement | null {
 }
 function bring(el: HTMLElement | null | undefined, middle: boolean) { const box = el?.closest<HTMLElement>('.pages'); if (el && box) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - (middle ? box.clientHeight / 2 : 8) }
 export interface Spot { page: number; quote: string }
+const memory = { color: 'yellow' as MarkColor }, GUTTER = 268, ROOM = 860
 
-export function PdfView({ file, spot, onQuote, onDraft }: { file: FileRow; spot?: Spot | null; onQuote: (text: string, page: number) => void; onDraft: (text: string) => void }) {
+export function PdfView({ file, spot, marks, reload, jump, onMark, onQuote, onDraft }: { file: FileRow; spot?: Spot | null; marks: Mark[]; reload: () => void; jump: { id: number } | null; onMark: (m: Mark) => void; onQuote: (text: string, page: number) => void; onDraft: (text: string) => void }) {
   const box = useRef<HTMLDivElement>(null)
   const [doc, setDoc] = useState<pdfjs.PDFDocumentProxy | null>(null)
   const [error, setError] = useState('')
   const [zooms, setZooms] = useState({ pane: 1, full: 1 }), [full, setFull] = useState(false), [at, setAt] = useState(1)
   const place = useRef({ page: 1, part: 0 }), mode = full ? 'full' : 'pane', zoom = zooms[mode], setZoom = (by: number) => setZooms(z => ({ ...z, [mode]: Math.max(0.5, Math.min(3, z[mode] + by)) }))
   const [width, setWidth] = useState(0)
-  const [pick, setPick] = useState<{ x: number; y: number; text: string; page: number } | null>(null)
+  const [pick, setPick] = useState<{ x: number; y: number; text: string; page: number; parts: Part[]; mark?: number } | null>(null), [active, setActive] = useState(0)
+  const picked = pick?.mark ? marks.find(m => m.id === pick.mark) : undefined
   useEffect(() => {
     const task = open(file.stored)
     let live = true
@@ -49,7 +52,16 @@ export function PdfView({ file, spot, onQuote, onDraft }: { file: FileRow; spot?
   }, [file.stored])
   useEffect(() => { const ro = new ResizeObserver(() => setWidth(box.current?.clientWidth ?? 0)); ro.observe(box.current!); return () => ro.disconnect() }, [])
   useEffect(() => { if (doc && width && spot) bring(box.current?.querySelector<HTMLElement>(`[data-page="${spot.page}"]`), false) }, [doc, !!width, spot])
-  const wide = (full ? Math.min(1000, width - 32) : width - 32) * zoom
+  const roomy = width >= ROOM, space = width - 32 - (roomy ? GUTTER : 0), wide = (full ? Math.min(1000, space) : space) * zoom
+  const add = async (l: NewMark[], write = false) => {
+    const ids = await attempt(async () => { const out: number[] = []; for (const m of l) out.push(await api.addMark(m)); return out })
+    if (!ids) return
+    getSelection()?.removeAllRanges(); setPick(null); if (write) setActive(ids[0]); reload()
+  }
+  const fromPick = (color: MarkColor, write = false) => add(pick!.parts.map(p => ({ fileId: file.id, page: p.page, y: p.rects[0].y, rects: p.rects, quote: p.text, color, note: '' })), write)
+  const blankAt = (page: number, y: number) => add([{ fileId: file.id, page, y, rects: [], quote: '', color: memory.color, note: '' }], true)
+  const here = () => { const b = box.current!.getBoundingClientRect(), mid = b.top + b.height / 3, all = [...box.current!.querySelectorAll<HTMLElement>('[data-page]')], el = all.find(e => e.getBoundingClientRect().bottom > mid) ?? all.at(-1); if (el) { const q = el.getBoundingClientRect(); blankAt(+el.dataset.page!, Math.min(0.97, Math.max(0, (mid - q.top) / q.height))) } }
+  useEffect(() => { if (!jump || !doc || !width) return; const m = marks.find(x => x.id === jump.id), el = m && box.current?.querySelector<HTMLElement>(`[data-page="${m.page}"]`), b = box.current; if (!m || !el || !b) return; b.scrollTop += el.getBoundingClientRect().top - b.getBoundingClientRect().top + (m.rects[0]?.y ?? m.y) * el.clientHeight - b.clientHeight / 3; setActive(m.note ? m.id : 0) }, [jump, doc, !!width])
   const mark = () => {
     const b = box.current!, top = b.getBoundingClientRect().top + 8, el = [...b.querySelectorAll<HTMLElement>('[data-page]')].find(e => e.getBoundingClientRect().bottom > top)
     if (!el) return
@@ -68,39 +80,52 @@ export function PdfView({ file, spot, onQuote, onDraft }: { file: FileRow; spot?
     addEventListener('keydown', f)
     return () => removeEventListener('keydown', f)
   }, [full])
-  const up = () => setTimeout(() => {
+  const up = (e: React.MouseEvent) => { if ((e.target as HTMLElement).closest('.margin, .float')) return; const { clientX, clientY } = e; setTimeout(() => {
     const s = getSelection(), text = s?.toString().replace(/\s+/g, ' ').trim() ?? ''
     const el = s?.anchorNode?.parentElement?.closest<HTMLElement>('[data-page]')
-    if (!text || !el || !box.current?.contains(el)) return setPick(null)
-    const r = s!.getRangeAt(0).getBoundingClientRect(), b = box.current.getBoundingClientRect()
-    setPick({ x: Math.min(b.width - 230, Math.max(8, r.left - b.left)), y: r.bottom - b.top + box.current.scrollTop + 6, text, page: +el.dataset.page! })
-  })
+    if (!text) {
+      const page = [...box.current?.querySelectorAll<HTMLElement>('[data-page]') ?? []].find(p => { const q = p.getBoundingClientRect(); return clientX >= q.left && clientX <= q.right && clientY >= q.top && clientY <= q.bottom }), q = page?.getBoundingClientRect(), m = page && markAt(marks, +page.dataset.page!, (clientX - q!.left) / q!.width, (clientY - q!.top) / q!.height)
+      if (!m) return setPick(null)
+      const b = box.current!.getBoundingClientRect()
+      if (m.note) setActive(m.id)
+      return setPick({ x: Math.min(b.width - 380, Math.max(8, clientX - b.left - 40)), y: clientY - b.top + box.current!.scrollTop + 14, text: m.quote, page: m.page, parts: [], mark: m.id })
+    }
+    if (!el || !box.current?.contains(el)) return setPick(null)
+    const parts = partsOf(s!.getRangeAt(0), box.current), r = s!.getRangeAt(0).getBoundingClientRect(), b = box.current.getBoundingClientRect()
+    setPick({ x: Math.max(8, Math.min(b.width - 440, r.left - b.left)), y: r.bottom - b.top + box.current.scrollTop + 6, text: parts.map(x => x.text).join(' ') || text, page: parts[0]?.page ?? +el.dataset.page!, parts })
+  }) }
   return (
     <section className={'pdf' + (full ? ' full' : '')} aria-label={file.name}>
       <div className="bar"><span className="grow clip">{file.name}</span>{doc && <span className="quiet">{at} of {doc.numPages}</span>}
+        <button className="tool" aria-label="Add a comment on this page" title="Add a comment on this page" disabled={!doc} onMouseDown={e => e.preventDefault()} onClick={here}><MessageSquarePlus size={15} /></button>
         <button className="tool" aria-label="Zoom out" onClick={() => setZoom(-0.15)}><Minus size={15} /></button><button className="tool" aria-label="Zoom in" onClick={() => setZoom(0.15)}><Plus size={15} /></button>
         <button onClick={() => setFull(!full)} title={full ? 'Exit full window (Esc)' : 'Read in full window'}>{full ? <Minimize2 size={14} /> : <Maximize2 size={14} />}{full ? 'Exit full window' : 'Full window'}</button>
         <button className="tool" aria-label="Open in Preview" title="Open in Preview" onClick={() => attempt(native.openFile(file.id))}><ExternalLink size={15} /></button></div>
       <div className="pages" ref={box} tabIndex={-1} onScroll={mark} onMouseUp={up}>
         {error && <p className="empty">{error}</p>}
-        {doc && width > 0 && Array.from({ length: doc.numPages }, (_, i) => <Page key={i} doc={doc} n={i + 1} width={wide} spot={spot && (spot.page === i + 1 || spot.page === i) ? spot : null} />)}
-        {pick && <button className="primary float" style={{ left: pick.x, top: pick.y }} onMouseDown={e => e.preventDefault()} onClick={() => { onQuote(pick.text, pick.page); setPick(null) }}>Make card</button>}
-        {pick && <button className="float" style={{ left: pick.x + 98, top: pick.y }} onMouseDown={e => e.preventDefault()} onClick={() => { onDraft(pick.text); setPick(null) }}>Draft cards</button>}
+        {doc && width > 0 && Array.from({ length: doc.numPages }, (_, i) => <Page key={i} doc={doc} n={i + 1} width={wide} spot={spot && (spot.page === i + 1 || spot.page === i) ? spot : null} marks={marks.filter(m => m.page === i + 1)} tight={!roomy} onAdd={y => blankAt(i + 1, y)} hands={{ reload, onCard: onMark, active, setActive }} />)}
+        {pick && (!pick.mark || picked) && <div className="float picks" role="toolbar" aria-label={picked ? 'This highlight' : 'Selected text'} style={{ left: pick.x, top: pick.y }} onMouseDown={e => e.preventDefault()}>
+          {(picked || pick.parts.length > 0) && <><Swatches value={picked?.color} onPick={c => { memory.color = c; if (picked) attempt(async () => { await api.setMark(picked.id, { color: c }); setPick(null); reload() }); else fromPick(c) }} />
+            {!picked?.note && <button onClick={() => { if (picked) { setActive(picked.id); setPick(null) } else fromPick(memory.color, true) }}><MessageSquarePlus size={14} />Comment</button>}</>}
+          <button className="make" onClick={() => { if (picked) onMark(picked); else onQuote(pick.text, pick.page); setPick(null) }}><Layers size={14} />{picked?.cardId ? 'Card made' : 'Make card'}</button>
+          {!picked && <button onClick={() => { onDraft(pick.text); setPick(null) }}><Sparkles size={14} />Draft cards</button>}
+          {picked && <button className="icon" aria-label="Remove highlight" title="Remove highlight" onClick={() => { setActive(0); setPick(null); removeMark(picked, reload) }}><Trash2 size={14} /></button>}
+        </div>}
       </div>
     </section>
   )
 }
 
-function Page({ doc, n, width, spot }: { doc: pdfjs.PDFDocumentProxy; n: number; width: number; spot: Spot | null }) {
+function Page({ doc, n, width, spot, marks, tight, onAdd, hands }: { doc: pdfjs.PDFDocumentProxy; n: number; width: number; spot: Spot | null; marks: Mark[]; tight: boolean; onAdd: (y: number) => void; hands: Hands }) {
   const [drawn, setDrawn] = useState(0)
-  const el = useRef<HTMLDivElement>(null)
+  const el = useRef<HTMLDivElement>(null), ink = useRef<HTMLDivElement>(null)
   const [ratio, setRatio] = useState(1.294)
   const [near, setNear] = useState(false)
   useEffect(() => { const io = new IntersectionObserver(([e]) => setNear(e.isIntersecting), { rootMargin: '900px' }); io.observe(el.current!); return () => io.disconnect() }, [])
   useEffect(() => {
     if (!near) return
     let live = true, render: pdfjs.RenderTask | undefined, layer: pdfjs.TextLayer | undefined
-    const host = el.current!
+    const host = ink.current!
     ;(async () => {
       const page = await doc.getPage(n), base = page.getViewport({ scale: 1 })
       if (!live) return
@@ -125,5 +150,5 @@ function Page({ doc, n, width, spot }: { doc: pdfjs.PDFDocumentProxy; n: number;
     const first = light(text, spot?.quote ?? '')
     if (first && spot?.page === n) bring(first, true)
   }, [drawn, spot])
-  return <div className="page" data-page={n} ref={el} style={{ width, height: width * ratio }} />
+  return <div className="sheet" style={{ width: width + (tight ? 0 : GUTTER) }}><div className="page" data-page={n} ref={el} style={{ width, height: width * ratio }}><div className="ink" ref={ink} /><Inks marks={marks} active={hands.active} /></div><Margin marks={marks} tight={tight} height={width * ratio} onAdd={onAdd} {...hands} /></div>
 }

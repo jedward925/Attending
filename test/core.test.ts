@@ -6,7 +6,7 @@ import { Core } from '../core/core.ts'
 import { renderCloze } from '../core/cloze.ts'
 import { DEFAULTS, outcomes } from '../core/schedule.ts'
 import { suggest } from '../core/taxonomy.ts'
-import { dayOf, dayStart } from '../core/util.ts'
+import { dayOf, dayStart, unbreak } from '../core/util.ts'
 import type { Card, Rating } from '../core/types.ts'
 
 let dir: string, core: Core, clock: number
@@ -214,4 +214,21 @@ test('a review page copies portions word for word, links back, and follows its n
   expect(core.library.get(id).sections[1].html).toContain('My own words.')
   core.library.destroy(id)
   expect(core.db.get('select count(*) n from portions')!.n).toBe(0)
+})
+
+test('highlights and comments stay with their file, are searchable, and remember their card', () => {
+  const a = core.library.create('article', { title: 'Gout trial' }), f = core.attach(a, 'x.pdf', Buffer.from('%PDF-1.4 m')), g = core.attach(a, 'y.pdf', Buffer.from('%PDF-1.4 n')), mark = { fileId: f, page: 2, y: 0.4, rects: [{ x: 0.1, y: 0.4, w: 0.5, h: 0.02 }], quote: 'Colchicine helped', color: 'green' as const, note: '' }
+  const id = core.library.addMark(mark), other = core.library.addMark({ ...mark, fileId: g, page: 1, rects: [], quote: '', note: 'Allopurinol zebra' })
+  expect(core.library.marks(a).map(m => m.id)).toEqual([id, other]); expect(core.library.search('zebra')[0].ref).toBe(a); expect(core.library.search('quokka')).toEqual([])
+  core.library.setMark(id, { note: 'Renal dose quokka' }); core.library.setMark(id, { color: 'pink' }); expect(core.library.search('quokka')[0].ref).toBe(a)
+  const card = core.cards.saveNote({ type: 'basic', fields: { front: 'Dose?', back: 'x' }, deckId: 1, itemId: a }).id; core.library.setMark(id, { cardId: card }); expect(core.library.marks(a)[0]).toMatchObject({ note: 'Renal dose quokka', color: 'pink', cardId: card, rects: mark.rects })
+  core.cards.deleteNotes([card]); const kept = core.library.marks(a)[0]; expect(kept.cardId).toBe(0)
+  core.library.dropMark(id); expect(core.library.search('quokka')).toEqual([]); expect(core.library.addMark(kept)).toBe(id); expect(core.library.marks(a)[0].note).toBe('Renal dose quokka')
+  core.library.removeFile(f); expect(core.library.marks(a).map(m => m.id)).toEqual([other]); core.library.destroy(a); expect(core.db.get('select count(*) n from marks')!.n).toBe(0); expect(() => core.library.addMark(mark)).toThrow('missing')
+})
+
+test('words split at the end of a line are joined, and real hyphens stay', () => {
+  const page = 'a low-dose regimen was used; the preserved ejection fraction'
+  expect(unbreak('with pre-\nserved strength', page)).toBe('with preserved strength'); expect(unbreak('He was evalu-\n ated early', '')).toBe('He was evaluated early')
+  expect(unbreak('on low-\ndose aspirin', page)).toBe('on low-dose aspirin'); expect(unbreak('CMV-\nDNA and 5-\nyear\nsurvival', '')).toBe('CMV-DNA and 5-year survival')
 })
