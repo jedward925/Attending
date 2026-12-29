@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { ChevronRight, X } from 'lucide-react'
+import { ChevronRight, Columns2, X } from 'lucide-react'
 import type { Match } from '../core/near.ts'
 import type { TreeNode } from '../core/types.ts'
-import { kindOf } from '../core/taxonomy.ts'
+import { kindOf, wordsOf } from '../core/taxonomy.ts'
 import { ai, api, attempt, go, refresh, toast, useData } from './api.ts'
 import { hear, jobId, store } from './ai.tsx'
 import { Html, KindIcon, plural } from './ui.tsx'
@@ -37,7 +37,9 @@ export const ANSWERS = ['differential', 'diagnosis-and-course', 'teaching-points
 
 const Tree = ({ tree }: { tree: TreeNode[] }) => <ul>{tree.map(n => <li key={n.id}>{n.text}{n.children.length > 0 && <Tree tree={n.children} />}</li>)}</ul>
 
-export function Peek({ id, onClose }: { id: number; onClose: () => void }) {
+export const because = (m: Match) => m.linked ? m.why : m.why ? `Both mention ${m.why}` : 'The same topic'
+
+export function Peek({ id, onClose, onBeside }: { id: number; onClose: () => void; onBeside?: () => void }) {
   const [it] = useData(() => api.item(id), [id])
   const [show, setShow] = useState(false)
   if (!it) return null
@@ -46,7 +48,7 @@ export function Peek({ id, onClose }: { id: number; onClose: () => void }) {
   const recap = it.tags.includes('read') ? it.fills.find(f => f.key === 'recap')?.lines ?? [] : []
   return (
     <section className="peek" aria-label={it.title || 'Untitled'}>
-      <div className="row apart"><div className="kindline"><KindIcon kind={it.kind} size={15} />{kindOf(it.kind).name}</div><div className="row"><button onClick={() => go('item/' + id)}>Open</button><button className="icon" aria-label="Close" title="Close" onClick={onClose}><X size={17} /></button></div></div>
+      <div className="row apart"><div className="kindline"><KindIcon kind={it.kind} size={15} />{kindOf(it.kind).name}</div><div className="row">{onBeside && ((it.kind !== 'article' && it.kind !== 'case') || it.files.length > 0 || wordsOf(it.sections)) && <button onClick={onBeside}><Columns2 size={14} />Side by side</button>}<button onClick={() => go('item/' + id)}>Open</button><button className="icon" aria-label="Close" title="Close" onClick={onClose}><X size={17} /></button></div></div>
       <h2>{it.title || 'Untitled'}</h2>
       {recap.length > 0 && <div className="recap"><h3>In short</h3><Recap id={id} lines={recap} file={it.files.length > 0} /></div>}
       {it.tree.length > 0 && <div className="html"><Tree tree={it.tree} /></div>}
@@ -59,5 +61,5 @@ export function Peek({ id, onClose }: { id: number; onClose: () => void }) {
 
 export function Matches({ title, list, onPick }: { title: string; list: Match[]; onPick: (id: number) => void }) {
   if (!list.length) return null
-  return <section><h3>{title}</h3>{list.map(m => <button key={m.id} onClick={() => onPick(m.id)}><KindIcon kind={m.kind} size={16} /><span><b>{m.title}</b><small>{m.linked ? m.why : `Both mention ${m.why}`}{m.unread && ' · to read'}</small></span><ChevronRight size={15} /></button>)}</section>
+  return <section><h3>{title}</h3>{list.map(m => <button key={m.id} onClick={() => onPick(m.id)}><KindIcon kind={m.kind} size={16} /><span><b>{m.title}</b><small>{because(m)}{m.unread && ' · to read'}</small></span><ChevronRight size={15} /></button>)}</section>
 }

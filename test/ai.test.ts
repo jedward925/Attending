@@ -328,6 +328,9 @@ test('notes and cases about the same thing find each other', () => {
   const id = pdfCase(), note = core.library.create('note', { title: 'Septic arthritis', sections: [{ key: 'notes', label: 'Notes', html: '<p>Synovial fluid white cells above 50,000 suggest septic arthritis. Drainage and antibiotics.</p>' }] })
   for (const t of ['Asthma', 'Migraine', 'Hypothyroidism', 'Psoriasis', 'Glaucoma', 'Celiac disease', 'Osteoporosis', 'Hepatitis']) core.library.create('note', { title: t, sections: [{ key: 'notes', label: 'Notes', html: `<p>${t} is treated in the clinic.</p>` }] })
   expect(core.api.near(note).map(m => m.id)).toEqual([id]); expect(core.api.near(id).map(m => m.id)).toEqual([note])
+  const celiac = core.library.create('article', { title: 'Celiac Disease: A Review', sections: [{ key: 'abstract', label: 'Abstract', html: '<p>Gluten.</p>' }] }), empty = core.library.create('script', { title: 'Celiac disease' })
+  expect(core.api.near(celiac).find(m => m.id === empty)?.named).toBe(true); expect(core.api.near(celiac).some(m => m.title === 'Asthma')).toBe(false)
+  expect(core.api.items({ kind: 'papers' }).filter(i => i.readable).map(i => i.id).sort()).toEqual([id, celiac].sort()); expect(core.api.items({ kind: 'script' })[0].readable).toBe(false)
 })
 test('reading comes from NEJM, JAMA and The Lancet, then from other journals', async () => {
   const pub = new PubMed(fake.url), terms = () => fake.sent().filter(s => s.includes('esearch')).map(s => s.replace(/\+/g, ' '))

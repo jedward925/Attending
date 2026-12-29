@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeftRight, Layers, Maximize2, Minimize2, Minus, PanelRightClose, Plus, Sparkles } from 'lucide-react'
+import { wordsOf } from '../core/taxonomy.ts'
 import type { FileRow, Item, Mark } from '../core/types.ts'
 import type { Settings } from '../core/core.ts'
 import type { Reader } from '../electron/desk.ts'
@@ -23,8 +24,6 @@ const about = (it: Item) => ({ itemId: it.id, systems: it.systems, specialty: it
 export const quoteCard = (it: Item, text: string, quote: string): NoteDraft => ({ ...about(it), type: 'cloze', fields: { text: para(text), extra: '' }, quote })
 export const markCard = (it: Item, files: FileRow[], m: Mark, onCard: (d: NoteDraft) => void, reload: () => void, step = '', more?: () => void) => m.cardId ? onCard({ id: m.cardId }) : onCard({ ...about(it), ...cardFrom(m, files.find(f => f.id === m.fileId)?.name ?? 'PDF'), markId: m.id, step, onSaved: async n => { await attempt(api.setMark(m.id, { cardId: n })); reload(); more?.() }, onSkip: more })
 
-export const wordsOf = (it: Item) => it.sections.find(s => s.key === 'fulltext' && s.html) ?? it.sections.find(s => s.key === 'abstract' && s.html)
-
 export interface ArticleProps { it: Item; files: FileRow[]; file?: FileRow; marks: Mark[]; reload: () => void; spot: Spot | null; jump: { id: number } | null; big: boolean; actions: ReactNode; onCard: (d: NoteDraft) => void; onDraft: (text: string) => void }
 export function Article({ it, files, file, marks, reload, spot, jump, big, actions, onCard, onDraft }: ArticleProps) {
   return file ? <PdfView key={file.id} file={file} spot={spot} marks={marks.filter(m => m.fileId === file.id)} reload={reload} jump={jump} big={big} actions={actions} onMark={m => markCard(it, files, m, onCard, reload)} onQuote={(text, page) => onCard(quoteCard(it, text, `${file.name}, page ${page}`))} onDraft={onDraft} />
@@ -32,7 +31,7 @@ export function Article({ it, files, file, marks, reload, spot, jump, big, actio
 }
 
 function Words({ it, actions, onQuote, onDraft }: { it: Item; actions: ReactNode; onQuote: (t: string) => void; onDraft: (t: string) => void }) {
-  const box = useRef<HTMLDivElement>(null), part = wordsOf(it), [size, setSize] = useState(17), [pick, setPick] = useState<{ x: number; y: number; text: string } | null>(null)
+  const box = useRef<HTMLDivElement>(null), part = wordsOf(it.sections), [size, setSize] = useState(17), [pick, setPick] = useState<{ x: number; y: number; text: string } | null>(null)
   const up = (e: React.MouseEvent) => { if ((e.target as HTMLElement).closest('.float')) return; setTimeout(() => {
     const s = getSelection(), text = s?.toString().trim() ?? '', b = box.current
     if (!text || !b?.contains(s!.anchorNode)) return setPick(null)

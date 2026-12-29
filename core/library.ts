@@ -1,6 +1,6 @@
 import type { Db } from './db.ts'
 import type { FileRow, Fill, FillLine, Item, ItemKind, ItemPatch, ItemSummary, Mark, MarkColor, Section, Source, TreeNode } from './types.ts'
-import { kindOf, withParts } from './taxonomy.ts'
+import { kindOf, withParts, wordsOf } from './taxonomy.ts'
 import { strip, tagList, tagText } from './util.ts'
 import { studyOf, type Study } from './studies.ts'
 
@@ -168,7 +168,7 @@ export class Library {
       case when i.kind in ('case', 'article') then (select substr(x.text,1,9000) from files x where x.item_id=i.id limit 1) end head
       from items i where ${where.join(' and ')} order by i.pinned desc, ${f.sort === 'title' ? 'i.title collate nocase' : 'i.modified desc'}`, ...a).map(r => {
       const { head, ...own } = r, it = this.row(own), { sections, tree, ...rest } = it
-      return { ...rest, study: this.study(it, head ?? ''), cards: r.cards, files: r.files, excerpt: (treeText(tree) + ' ' + strip(sections.map(s => s.html).join(' ').replace(/ ?<a href="#\/item\/\d+\?page=[^>]*>[^<]*<\/a>/g, ''))).trim().slice(0, 180) }
+      return { ...rest, study: this.study(it, head ?? ''), cards: r.cards, files: r.files, readable: r.files > 0 || !!wordsOf(sections), excerpt: (treeText(tree) + ' ' + strip(sections.map(s => s.html).join(' ').replace(/ ?<a href="#\/item\/\d+\?page=[^>]*>[^<]*<\/a>/g, ''))).trim().slice(0, 180) }
     })
   }
   addFile(itemId: number, name: string, stored: string): number {

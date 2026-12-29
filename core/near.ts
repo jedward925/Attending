@@ -4,7 +4,7 @@ import { root, words } from './graph.ts'
 import { pageTexts } from './paper.ts'
 import { strip } from './util.ts'
 
-export interface Match { id: number; title: string; kind: ItemKind; why: string; linked: boolean; unread: boolean; score: number }
+export interface Match { id: number; title: string; kind: ItemKind; why: string; linked: boolean; unread: boolean; named: boolean; score: number }
 interface Doc { id: number; kind: ItemKind; title: string; stamp: string; names: string[][]; bag: Map<string, number>; shown: Map<string, string>; line: string; systems: string[]; unread: boolean; caps: Set<string> }
 
 const READ: ItemKind[] = ['case', 'article']
@@ -18,6 +18,8 @@ function namesOf(title: string): string[][] {
   const out = all.map(t => t.replace(PLAIN, ' ').trim()).filter(Boolean)
   return [...out, ...out.flatMap(t => SHORT[t.toLowerCase()] ?? [])].map(folded).filter(w => w.length && w.join('').length > 2)
 }
+
+const within = (names: string[][], title: string) => { const t = ` ${folded(title).join(' ')} `; return names.some(n => t.includes(` ${n.join(' ')} `)) }
 
 export class Near {
   private docs = new Map<number, Doc>()
@@ -59,8 +61,8 @@ export class Near {
       const his = vector(d), both = [...mine.v].filter(([k]) => his.v.has(k)).map(([k, w]) => ({ k, w: w * his.v.get(k)! / mine.len / his.len })).sort((a, b) => b.w - a.w)
       const note = reading ? d : me, paper = reading ? me : d, count = said(note.names, paper)
       const score = both.reduce((n, x) => n + x.w, 0) + (count ? Math.min(0.5, Math.log2(1 + count) * rare(note.names) * 0.045) : 0) + (d.systems.some(s => me.systems.includes(s)) ? 0.015 : 0)
-      const linked = links.has(d.id)
-      return { id: d.id, title: d.title || 'Untitled', kind: d.kind, linked, unread: d.unread, score, why: linked ? 'You linked these' : both.slice(0, 3).map(x => { const w = me.shown.get(x.k)!; return me.caps.has(w.toUpperCase()) || d.caps.has(w.toUpperCase()) ? w.toUpperCase() : w }).join(', ') }
-    }).filter(m => m.linked || m.score >= 0.2).sort((a, b) => +b.linked - +a.linked || b.score - a.score).filter((m, i, l) => l.slice(0, i).filter(x => x.kind === m.kind || !READ.includes(m.kind)).length < 6)
+      const linked = links.has(d.id), named = within(note.names, paper.title) || within(paper.names, note.title)
+      return { id: d.id, title: d.title || 'Untitled', kind: d.kind, linked, named, unread: d.unread, score, why: linked ? 'You linked these' : both.slice(0, 3).map(x => { const w = me.shown.get(x.k)!; return me.caps.has(w.toUpperCase()) || d.caps.has(w.toUpperCase()) ? w.toUpperCase() : w }).join(', ') }
+    }).filter(m => m.linked || m.named || m.score >= 0.2).sort((a, b) => +b.linked - +a.linked || b.score - a.score).filter((m, i, l) => l.slice(0, i).filter(x => x.kind === m.kind || !READ.includes(m.kind)).length < 6)
   }
 }
