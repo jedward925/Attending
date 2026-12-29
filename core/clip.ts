@@ -3,9 +3,10 @@ import type { Source } from './types.ts'
 import { studyOf } from './studies.ts'
 import { suggest } from './taxonomy.ts'
 import { stemmed } from './ai/text.ts'
+import { lacksPaper } from './where.ts'
 
 export interface Clip { title: string; doi: string; pmid: string; url: string; authors: string; journal: string; year: string; abstract: string }
-export interface Clipped { status: 'saved' | 'added' | 'have'; id: number; title: string }
+export interface Clipped { status: 'saved' | 'added' | 'have'; id: number; title: string; lacks?: boolean }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 export const abstractHtml = (s: string) => `<p>${esc(s)}</p>`
@@ -33,7 +34,7 @@ export function clip(core: Core, m: Clip, pdf?: Uint8Array): Clipped {
     const name = (m.title.replace(/[^\p{L}\p{N} ,()-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) || 'Article') + '.pdf', have = find(core, m)
     if (have) {
       const it = core.library.get(have)
-      if (!pdf || it.files.length) return { status: 'have', id: have, title: it.title }
+      if (!pdf || it.files.length) return { status: 'have', id: have, title: it.title, lacks: lacksPaper(it, it.files.length) }
       core.attach(have, name, pdf)
       core.library.clearFill(have, true)
       core.library.mark(have, '-')
@@ -51,8 +52,9 @@ export function clip(core: Core, m: Clip, pdf?: Uint8Array): Clipped {
 
 export function sameArticle(title: string, doi: string, text: string): boolean {
   const want = [...new Set(stemmed(title))], head = text.slice(0, 9000), tight = (s: string) => s.toLowerCase().replace(/\s+/g, '')
-  if (want.length < 3 || text.trim().length < 300) return true
+  if (text.trim().length < 300) return true
   if (/form for disclosure of potential conflicts|this supplement contains/i.test(head.slice(0, 1500)) || /supplement(?:ary|al)?\s+(?:appendix|materials?)/i.test(head.slice(0, 300))) return false
+  if (want.length < 3) return true
   const have = ` ${stemmed(head).join(' ')} `, near = tight(head)
   return want.filter(w => have.includes(` ${w}`) || (w.length > 6 && near.includes(w))).length / want.length >= 0.5 || (!!doi && near.includes(tight(doi)))
 }

@@ -10,6 +10,8 @@ import { hear, jobId, store } from './ai.tsx'
 import { PaperRow } from './learn.tsx'
 import { KindIcon, plural, Seg } from './ui.tsx'
 import { ByType } from './papers.tsx'
+import { journalName } from '../core/where.ts'
+import { OpenPaper, saidSaved } from './missing.tsx'
 
 const finding = store({ job: '', done: 0, of: 1 })
 hear(e => { if (e.kind === 'progress' && e.job === finding.get().job) { finding.set({ done: e.done, of: e.of }); refresh() } })
@@ -23,21 +25,24 @@ async function find() {
 export const swapTag = (tags: string[], from: string, to: string) => [...new Set([...tags.filter(t => t !== from), to])]
 
 export function ReadingPage() {
-  const [tab, setTab] = useState<'new' | 'to-read' | 'read'>('new')
+  const [tab, setTab] = useState<'new' | 'to-read' | 'need' | 'read'>('new')
   const [list] = useData(() => ai.reading(), []), [items] = useData(() => api.items({}), []), f = finding.use()
   if (!list || !items) return null
-  const of = (t: string) => items.filter(i => i.tags.includes(t))
-  const mine = tab === 'new' ? [] : of(tab)
+  const need = items.filter(i => i.lacks && !i.tags.includes('read')), of = (t: string) => items.filter(i => i.tags.includes(t) && !(t === 'to-read' && i.lacks))
+  const mine = tab === 'new' || tab === 'need' ? [] : of(tab)
   const move = (i: ItemSummary, from: string, to: string) => attempt(async () => { await api.saveItem({ id: i.id, tags: swapTag(i.tags, from, to) }); refresh(); toast(to === 'read' ? 'Marked as read' : 'Moved back to your reading list') })
   return (
-    <div className="page-body"><div className="row apart head"><h1>Recommended reading</h1><Seg label="Show" value={tab} onChange={setTab} options={[['new', 'Suggested'], ['to-read', `To read${of('to-read').length ? ` (${of('to-read').length})` : ''}`], ['read', 'Read']]} /></div>
+    <div className="page-body"><div className="row apart head"><h1>Recommended reading</h1><Seg label="Show" value={tab} onChange={setTab} options={[['new', 'Suggested'], ['to-read', `To read${of('to-read').length ? ` (${of('to-read').length})` : ''}`], ['need', `Need the PDF${need.length ? ` (${need.length})` : ''}`], ['read', 'Read']]} /></div>
       {tab === 'new' ? <>
         <div className="row wrap">{f.job ? <><button onClick={() => ai.cancel(f.job)}><Square size={13} />Stop</button><progress value={f.done} max={f.of} aria-label="Finding articles" /><span className="quiet">Searching topic {Math.min(f.done + 1, f.of)} of {f.of}</span></> : <button className="primary" onClick={find}><Search size={15} />{list.length ? 'Find more articles' : 'Find articles'}</button>}</div>
         <p className="quiet small">Looks for guidelines, reviews and trials in NEJM, JAMA and The Lancet, and in other journals only when those three have nothing new on a topic. Only the names of topics are sent, never your notes. Each search covers the next few topics.</p>
         <Group title="Topics in your notes" list={list.filter(x => x.known)} />
         <Group title="Topics you have not studied yet" list={list.filter(x => !x.known)} />
-      </> : <><ByType items={mine} row={i => <div className="entry-row" key={i.id}><button onClick={() => go('item/' + i.id)}><KindIcon kind={i.kind} size={19} /><span><b>{i.title || 'Untitled'}</b><small>{i.systems.map(systemName).join(', ')}{i.files > 0 && <> <FileText size={12} aria-label="Has PDF" /></>}</small></span></button>{tab === 'to-read' ? <button className="mark" onClick={() => move(i, 'to-read', 'read')}><Check size={15} />Mark as read</button> : <button className="mark" onClick={() => move(i, 'read', 'to-read')}><RotateCcw size={14} />Read again</button>}</div>} />
-        {!mine.length && <p className="quiet">{tab === 'to-read' ? 'Articles you save from the suggestions wait here.' : 'Articles and cases you mark as read show up here.'}</p>}</>}
+      </> : tab === 'need' ? <>
+        <p className="quiet">{need.length ? 'Only the abstract or the details of these are saved. Open one, sign in if the site asks, then click the Attending button in Chrome. It moves to To read when its PDF arrives.' : 'Every article you saved has its PDF or full text.'}</p>
+        <div className="list">{need.map(i => <div className="entry-row" key={i.id}><button onClick={() => go('item/' + i.id)}><KindIcon kind={i.kind} size={19} /><span><b>{i.title || 'Untitled'}</b><small>{[journalName(i.source.journal), i.source.year].filter(Boolean).join(', ')}</small></span></button><OpenPaper source={i.source} title={i.title} /></div>)}</div>
+      </> : <><ByType items={mine} row={i => <div className="entry-row" key={i.id}><button onClick={() => go('item/' + i.id)}><KindIcon kind={i.kind} size={19} /><span><b>{i.title || 'Untitled'}</b><small>{i.systems.map(systemName).join(', ')}{i.lacks ? ' Needs PDF' : <> <FileText size={12} /> {i.files > 0 ? 'PDF' : 'Full text'}</>}</small></span></button>{tab === 'to-read' ? <button className="mark" onClick={() => move(i, 'to-read', 'read')}><Check size={15} />Mark as read</button> : <button className="mark" onClick={() => move(i, 'read', 'to-read')}><RotateCcw size={14} />Read again</button>}</div>} />
+        {!mine.length && <p className="quiet">{tab === 'to-read' ? 'Articles you can read in full wait here.' : 'Articles and cases you mark as read show up here.'}</p>}</>}
     </div>
   )
 }
@@ -50,7 +55,6 @@ async function look() {
   try { await ai.findHome(job); home.set({ job: '' }) } catch (e) { home.set({ job: '', failed: e instanceof Error ? e.message : String(e) }) }
   refresh()
 }
-const NAMES: Record<string, string> = { 'N Engl J Med': 'NEJM', Lancet: 'The Lancet' }
 
 export function Recommended() {
   const [d] = useData(() => ai.homeReading(), []), s = home.use(), held = useRef<Record<string, string[]>>({})
@@ -65,7 +69,7 @@ export function Recommended() {
     return list
   }
   const why = (x: Pick) => x.known ? <>From your notes on {x.topic}{x.slipping > 0 && <>. <em>You may be forgetting {plural(x.slipping, 'card')}</em></>}</> : x.itemId ? <>Your entry on {x.topic} is still empty</> : <>Not in your library yet: {x.topic}</>
-  const about = (x: Pick) => { const t = studyOf({ title: x.paper.title, types: x.paper.types }); return <><ChevronRight size={16} /><span>{[NAMES[x.paper.journal] ?? x.paper.journal, x.paper.year, t && STUDIES[t].name].filter(Boolean).join(', ')}</span><span>{why(x)}</span></> }
+  const about = (x: Pick) => { const t = studyOf({ title: x.paper.title, types: x.paper.types }); return <><ChevronRight size={16} /><span>{[journalName(x.paper.journal), x.paper.year, t && STUDIES[t].name].filter(Boolean).join(', ')}</span><span>{why(x)}</span></> }
   const side = (title: string, key: 'known' | 'fresh', none: string) => { const list = show(key); return (
     <section aria-label={title}><h3>{title}</h3>
       <div className="papers">{list.map(x => <PaperRow key={x.paper.pmid} p={x.paper} about={about(x)}><button className="primary" disabled={!!busy} onClick={() => save(x)}>{busy === x.paper.pmid ? 'Saving…' : 'Save to read'}</button><button onClick={() => drop(x)}><X size={14} />Not interested</button></PaperRow>)}</div>
@@ -79,7 +83,7 @@ export function Recommended() {
 
 function usePicks() {
   const [busy, setBusy] = useState('')
-  const save = async (x: Suggestion) => { setBusy(x.paper.pmid); const r = await attempt(ai.saveReading(x.paper.pmid)); setBusy(''); if (r) { refresh(); toast(r.full ? 'Saved with its full text' : 'Saved with its abstract', { label: 'Open', run: () => go('item/' + r.id) }) } }
+  const save = async (x: Suggestion) => { setBusy(x.paper.pmid); const r = await attempt(ai.saveReading(x.paper.pmid)); setBusy(''); if (r) { refresh(); saidSaved(r) } }
   const drop = (x: Suggestion) => attempt(async () => { await ai.dismissReading(x.paper.pmid); refresh() })
   return { busy, save, drop }
 }

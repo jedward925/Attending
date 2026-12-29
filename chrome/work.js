@@ -23,6 +23,7 @@ async function save(tab, url) {
   const title = r.title || meta.title || undefined, miss = big ? 'Its PDF is too large to send from Chrome.' : 'The site did not hand over the PDF. If you can open it, click again on the PDF page to add it.'
   if (r.status === 'saved') return { state: 'Saved to read', title, more: pdf ? 'With its PDF.' : `With its details${meta.abstract ? ' and abstract' : ''} only. ${miss}` }
   if (r.status === 'added') return { state: 'PDF added', title, more: 'You already had this article, so its PDF was added to it.' }
+  if (r.status === 'have' && r.lacks) return { state: 'PDF not added', title, more: `This article is in your library without its PDF. ${miss}` }
   if (r.status === 'have') return { state: 'Already in your library', title, more: '' }
   if (r.status === 'waiting') return { state: 'Saved', title, more: `It will be in your library the next time you open Attending.${pdf ? '' : ' ' + miss}` }
   return { state: 'Not saved', title, more: r.error || 'Attending could not save this article.' }

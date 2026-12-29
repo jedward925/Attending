@@ -71,7 +71,7 @@ export function Chooser({ it, near, papers, onPick, onOwn }: { it: Item; near: M
   const why = new Map(near.map(m => [m.id, m])), first = near.flatMap(m => can.find(i => i.id === m.id) ?? []), rest = can.filter(i => !why.has(i.id))
   const hits = [...first, ...rest].filter(i => words.every(w => `${i.title} ${i.topic}`.toLowerCase().includes(w)))
   const make = async (k: ItemKind) => { const id = await attempt(api.createItem(k, { title: t.trim() || (it.title.length <= 60 ? it.title : ''), systems: it.systems, specialty: it.specialty })); if (id) { refresh(); onPick(id) } }
-  const row = (i: ItemSummary) => <button key={i.id} onClick={() => onPick(i.id)}><KindIcon kind={i.kind} /><span><b>{i.title || 'Untitled'}</b><small>{why.has(i.id) ? because(why.get(i.id)!) : kindOf(i.kind).name}</small></span></button>
+  const row = (i: ItemSummary) => <button key={i.id} onClick={() => onPick(i.id)}><KindIcon kind={i.kind} /><span><b>{i.title || 'Untitled'}</b><small>{why.has(i.id) ? because(why.get(i.id)!) : kindOf(i.kind).name}{i.lacks && '. Abstract only'}</small></span></button>
   return (
     <div className="chooser">
       <input data-focus type="search" aria-label={papers ? 'Find an article' : 'Find a note'} placeholder={papers ? 'Find an article or case' : 'Find a note, illness script or schema'} value={t} onChange={e => setT(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && words.length && hits[0]) onPick(hits[0].id) }} />

@@ -137,7 +137,7 @@ else {
     openWindow()
     screen.on('display-added', desk.screensChanged)
     screen.on('display-removed', desk.screensChanged)
-    try { if (app.isPackaged) chrome.refresh(); shut = inboxOf(() => core, INBOX, r => send({ kind: 'clipped', item: r.id, title: r.title, status: r.status })) } catch (e) { console.error('chrome', e) }
+    try { if (app.isPackaged) chrome.refresh(); shut = inboxOf(() => core, INBOX, r => send({ kind: 'clipped', item: r.id, title: r.title, status: r.status, lacks: !!r.lacks })) } catch (e) { console.error('chrome', e) }
     const backup = () => { try { core.dailyBackup() } catch (e) { console.error('backup', e) } }
     setTimeout(backup, 4000)
     setInterval(backup, 3600000)

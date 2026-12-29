@@ -5,6 +5,7 @@ import { Readable } from 'node:stream'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { Core } from '../core/core.ts'
 import { clean, clip, sameArticle } from '../core/clip.ts'
+import { placeOf } from '../core/where.ts'
 import { Tasks } from '../core/ai/tasks.ts'
 import { PubMed } from '../core/pubmed.ts'
 import { start } from '../scripts/fake-model.ts'
@@ -26,6 +27,26 @@ test('an article is saved once, and a later PDF joins the copy already there', a
   expect(clip(core, clean({ ...page, doi: '10.1000/ABC', title: '' }), pdf)).toMatchObject({ status: 'added', id: one.id }); expect(core.library.get(one.id).files.length).toBe(1)
   expect(clip(core, clean(page), pdf).status).toBe('have'); expect(core.library.list({ kind: 'papers' }).length).toBe(1)
   expect(clip(core, clean({ ...page, doi: '10.1000/other' })).status).toBe('saved')
+})
+test('an article without its PDF says so, points to the journal, and leaves that list when a PDF arrives', () => {
+  const see = (id: number) => core.library.list({ kind: 'papers' }).find(i => i.id === id)!, body = (doi: string) => `Sample review. doi: ${doi} ${'Congestion improved in adults with a sample illness. '.repeat(12)}`
+  const id = clip(core, clean({ ...page, title: 'Sample disease' })).id
+  core.library.save({ id, tags: [] }); expect(see(id)).toMatchObject({ lacks: true, files: 0 }); expect(clip(core, clean(page))).toMatchObject({ status: 'have', lacks: true })
+  core.library.fill(id, [{ key: 'bottom-line', lines: [{ text: 'From the abstract.', quote: 'x', page: 0 }] }, { key: 'question', lines: [] }], 'm'); core.library.save({ id, parts: { methods: '<p>Mine</p>' } })
+  const loose = clip(core, clean({ url: 'https://pdf.example.org/x.pdf' }), pdf).id, f = core.library.get(loose).files[0].id
+  core.api.setFileText(f, `Supplementary Appendix ${body('10.1000/abc')}`, 3); expect(core.api.settle(loose)).toBe(loose)
+  core.api.setFileText(f, body('10.1000/unknown'), 3); expect(core.api.settle(loose)).toBe(loose)
+  core.api.setFileText(f, body('10.1000/ABC'), 3); expect(core.api.settle(loose)).toBe(id)
+  expect(() => core.library.get(loose)).toThrow(); const it = core.library.get(id), at = (k: string) => it.sections.find(s => s.key === k)!.html
+  expect(see(id)).toMatchObject({ lacks: false, files: 1 }); expect(it.tags).toEqual(['to-read']); expect(it.files[0].id).toBe(f); expect(existsSync(core.filePath(f))).toBe(true); expect(it.waiting).toBe(true); expect(at('bottom-line')).toBe(''); expect(at('methods')).toBe('<p>Mine</p>')
+  const twin = clip(core, clean({ url: 'https://pdf.example.org/y.pdf' }), Buffer.from('%PDF-1.4 other')).id; core.api.setFileText(core.library.get(twin).files[0].id, body('10.1000/abc'), 3); expect(core.api.settle(twin)).toBe(twin)
+  const own = core.library.create('article', { title: 'Something I am writing' }), kase = core.library.create('case', { title: 'A patient', tags: ['to-read'] }), note = core.library.create('note', { source: { url: 'https://example.org' } }); for (const i of [own, kase, note]) expect(core.library.list().find(x => x.id === i)!.lacks).toBe(false)
+  const done = core.library.create('article', { title: 'Read one', tags: ['read'], source: { pmid: '9' } }); core.attach(done, 'a.pdf', pdf); expect(core.library.get(done).tags).toEqual(['read'])
+})
+test('the way to an article is its DOI, then its page, then PubMed', () => {
+  expect(placeOf({ doi: '10.1016/S0140-6736(24)01098-5', journal: 'Lancet', url: 'https://pubmed.ncbi.nlm.nih.gov/1/' }, '')).toEqual({ name: 'The Lancet', url: 'https://doi.org/10.1016/S0140-6736(24)01098-5' })
+  expect(placeOf({ doi: '10.1000/a#b?c' }, '').url).toBe('https://doi.org/10.1000/a%23b%3Fc'); expect(placeOf({ url: 'https://www.nejm.org/x', journal: 'N Engl J Med' }, '')).toEqual({ name: 'NEJM', url: 'https://www.nejm.org/x' })
+  expect(placeOf({ url: 'https://pubmed.ncbi.nlm.nih.gov/12/', pmid: '12' }, '')).toEqual({ name: 'PubMed', url: 'https://pubmed.ncbi.nlm.nih.gov/12/' }); expect(placeOf({ url: 'javascript:alert(1)' }, 'Gout & knees').url).toBe('https://pubmed.ncbi.nlm.nih.gov/?term=Gout%20%26%20knees')
 })
 test('a side document is told apart from the article and removed', () => {
   const t = 'Early walking after ablation in adults with sample rhythm', body = 'Walking shortened the stay in adults with a sample rhythm after ablation. '.repeat(8)

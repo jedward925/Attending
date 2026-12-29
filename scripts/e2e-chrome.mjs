@@ -14,6 +14,7 @@ mkdirSync(browser); mkdirSync('shots', { recursive: true })
 const text = 'BT /F1 14 Tf 60 720 Td (Loop diuretics relieve congestion in acute heart failure.) Tj ET'
 const PDF = `%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n4 0 obj<</Length ${text.length}>>stream\n${text}\nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Size 6/Root 1 0 R>>\n%%EOF`
 const FORM = PDF.replace(text, t => t).replace(/4 0 obj[^]*?endobj/, () => { const t = 'BT /F1 9 Tf 40 760 Td 11 TL ' + Array(30).fill('(Section one asks about grants and other money paid to the writer.) Tj T*').join(' ') + ' ET'; return `4 0 obj<</Length ${t.length}>>stream\n${t}\nendstream endobj` })
+const LOOSE = PDF.replace(/4 0 obj[^]*?endobj/, () => { const t = 'BT /F1 12 Tf 40 720 Td (Sample ferritin review. doi: 10.5555/ferritin.1) Tj ET'; return `4 0 obj<</Length ${t.length}>>stream\n${t}\nendstream endobj` })
 const page = (title, tags, body = '') => `<!doctype html><title>${title} | Sample</title>${Object.entries(tags).map(([k, v]) => [v].flat().map(x => `<meta name="${k}" content="${x}">`).join('')).join('')}<h1>${title}</h1>${body}`
 const SITES = {
   'www.nejm.org/doi/full/10.1056/NEJMoa1': page('A trial of early walking after surgery in adults', { 'dc.Title': 'A trial of early walking after surgery in adults', 'dc.Creator': ['Jane Doe', 'Richard Roe'], 'dc.Identifier': '10.1056/NEJMoa1', 'dc.Date': '2026-02-03', 'citation_journal_title': 'New England Journal of Medicine' }, '<section id="summary-abstract" role="doc-abstract"><p>Early walking shortened the stay.</p></section>'),
@@ -34,6 +35,8 @@ const SITES = {
   'www.nejm.org/doi/full/10.1056/NEJMoa9': '<!doctype html><title>Just a moment...</title><h1>Checking</h1>',
   'example.org/paper': page('Some other journal article about asthma care', { citation_title: 'Some other journal article about asthma care', citation_pdf_url: 'https://example.org/paper.pdf' }),
   'example.org/paper.pdf': 'pdf',
+  'journal.example.net/ferritin': page('Sample ferritin review for busy clinics', { citation_title: 'Sample ferritin review for busy clinics', citation_doi: '10.5555/ferritin.1', citation_journal_title: 'Sample Journal' }, '<div class="abstract">Ferritin matters.</div>'),
+  'files.example.net/signed/x.pdf': 'loose',
 }
 execFileSync('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=sample', '-keyout', join(dir, 'k'), '-out', join(dir, 'c')], { stdio: 'ignore' })
 const seen = [], site = createServer({ key: readFileSync(join(dir, 'k')), cert: readFileSync(join(dir, 'c')) }, (q, r) => {
@@ -41,7 +44,7 @@ const seen = [], site = createServer({ key: readFileSync(join(dir, 'k')), cert: 
   seen.push(at)
   if (!what) return r.writeHead(404).end()
   if (what[0] === '>') return r.writeHead(302, { location: what.slice(1) }).end()
-  r.writeHead(200, { 'content-type': /^(pdf|form)$/.test(what) ? 'application/pdf' : 'text/html' }).end(what === 'pdf' ? PDF : what === 'form' ? FORM : what)
+  r.writeHead(200, { 'content-type': /^(pdf|form|loose)$/.test(what) ? 'application/pdf' : 'text/html' }).end(what === 'pdf' ? PDF : what === 'form' ? FORM : what === 'loose' ? LOOSE : what)
 })
 await new Promise(r => site.listen(0, '127.0.0.1', r))
 const fake = await start(), env = { ...process.env, ATTENDING_HIDDEN: '1', ATTENDING_PUBMED: fake.url, ATTENDING_DIR: dir, ATTENDING_CHROME: browser, ATTENDING_AI: join(dir, 'ai') }
@@ -100,6 +103,11 @@ try {
   await step('a page that is no article is refused', async () => { assert.equal((await press('www.nejm.org/', 'none'))[0], 'This does not look like an article') })
   await step('a site checking the browser is not saved', async () => { const n = (await papers()).length; assert.equal((await press('www.nejm.org/doi/full/10.1056/NEJMoa9', 'wait'))[0], 'The article is not showing yet'); assert.equal((await papers()).length, n) })
   await step('any other journal site works when the button is clicked', async () => { assert.deepEqual((await press('example.org/paper')).filter((_, i) => i !== 1), ['Saved to read', 'With its PDF.']) })
+  await step('a PDF tab with no details joins the article that was missing it', async () => {
+    assert.match((await press('journal.example.net/ferritin'))[2], /did not hand over/); const n = (await papers()).length, one = async () => (await papers()).find(x => /ferritin/i.test(x.title)); assert.equal((await one()).lacks, true)
+    assert.equal((await press('journal.example.net/ferritin', 'not-added'))[0], 'PDF not added'); await app.p.getByText('Chrome could not get that PDF').waitFor()
+    const r = await press('files.example.net/signed/x.pdf'); assert.equal(r[0], 'Saved to read', r.join(' ')); await until(async () => (await one()).files === 1); assert.equal((await papers()).length, n); assert.equal((await one()).lacks, false); await app.p.getByText('PDF added to the article you already had').waitFor()
+  })
   await step('an article waits while Attending is closed', async () => {
     await app.a.close(); SITES['www.thelancet.com/action/showPdf'] = 'pdf'
     const r = await press('www.thelancet.com/journals/lancet/article/PIIS1/fulltext', 'waiting'); assert.equal(r[0], 'Saved'); assert.match(r[2], /next time you open Attending/)

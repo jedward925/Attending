@@ -9,7 +9,7 @@ import { Reviews } from './portions.ts'
 import { ankiDecks, ankiImport, ankiProfiles } from './anki.ts'
 import { stats } from './stats.ts'
 import { suggest } from './taxonomy.ts'
-import { abstractHtml, sameArticle } from './clip.ts'
+import { abstractHtml, doiOf, find, sameArticle } from './clip.ts'
 import { graph } from './graph.ts'
 import { Near } from './near.ts'
 import type { LocalId, ProviderId } from './ai/providers.ts'
@@ -79,7 +79,14 @@ export class Core {
     if (Buffer.from(data.subarray(0, 1024)).indexOf('%PDF-') < 0) throw new Error(`${name} is not a PDF.`)
     const stored = createHash('sha256').update(data).digest('hex').slice(0, 24) + '.pdf'
     if (!existsSync(join(this.files, stored))) writeFileSync(join(this.files, stored), data)
-    return this.library.addFile(itemId, basename(name), stored)
+    return this.db.tx(() => { this.library.awaited(itemId); return this.library.addFile(itemId, basename(name), stored) })
+  }
+  settle(id: number): number {
+    const it = this.library.get(id), f = it.files[0], text = (f && this.db.get('select text from files where id=?', f.id)?.text as string) || '', doi = it.source.doi || doiOf(text.slice(0, 8000))
+    const to = f && doi ? find(this, { doi, pmid: '', title: '' }, id) : 0
+    if (!to || !sameArticle('', doi, text) || this.library.get(to).files.length) return id
+    this.db.tx(() => { this.library.awaited(to); this.library.clearFill(to, true); this.library.moveFile(f.id, to); this.sweep(this.library.destroy(id)) })
+    return to
   }
   filePath(id: number): string {
     const f = this.db.get('select stored from files where id=?', id)
@@ -112,6 +119,7 @@ export class Core {
     destroyItem: (id: number) => this.sweep(this.library.destroy(id)),
     emptyTrash: () => this.sweep(this.library.list({ trashed: true }).flatMap(i => this.library.destroy(i.id))),
     attach: (itemId: number, name: string, data: Uint8Array) => this.attach(itemId, name, data),
+    settle: (id: number) => this.settle(id),
     setFileText: (id: number, text: string, pages: number) => this.library.setFileText(id, text, pages),
     keepsPdf: (id: number, fileId: number) => { const it = this.library.get(id), f = it.files.find(f => f.id === fileId), text = this.db.get('select text from files where id=?', fileId)?.text as string ?? ''; if (!f || sameArticle(it.title, it.source.doi ?? '', text)) return true; this.sweep([this.library.removeFile(fileId)]); if (it.source.abs) this.library.addPart(id, { key: 'abstract', label: 'Abstract', html: abstractHtml(it.source.abs) }); return false },
     removeFile: (id: number) => this.sweep([this.library.removeFile(id)]),

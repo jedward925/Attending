@@ -59,7 +59,7 @@ export function inboxOf(core: () => Core, inbox: string, tell: (r: Clipped) => v
       const at = join(inbox, f.slice(0, -5))
       try {
         const { pdf, ...m } = JSON.parse(readFileSync(at + '.json', 'utf8')), r = clip(core(), m as Clip, pdf ? readFileSync(at + '.pdf') : undefined)
-        put(at + '.done', JSON.stringify({ status: r.status, title: r.title }))
+        put(at + '.done', JSON.stringify({ status: r.status, title: r.title, lacks: !!r.lacks }))
         rmSync(at + '.json', { force: true }); rmSync(at + '.pdf', { force: true })
         tell(r)
       } catch (e) {

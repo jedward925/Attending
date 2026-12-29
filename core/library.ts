@@ -3,6 +3,7 @@ import type { FileRow, Fill, FillLine, Item, ItemKind, ItemPatch, ItemSummary, M
 import { kindOf, withParts, wordsOf } from './taxonomy.ts'
 import { strip, tagList, tagText } from './util.ts'
 import { studyOf, type Study } from './studies.ts'
+import { lacksPaper } from './where.ts'
 
 const treeText = (t: TreeNode[]): string => t.map(n => n.text + ' ' + treeText(n.children)).join(' ')
 const READ = (k: ItemKind) => k === 'case' || k === 'article'
@@ -168,7 +169,7 @@ export class Library {
       case when i.kind in ('case', 'article') then (select substr(x.text,1,9000) from files x where x.item_id=i.id limit 1) end head
       from items i where ${where.join(' and ')} order by i.pinned desc, ${f.sort === 'title' ? 'i.title collate nocase' : 'i.modified desc'}`, ...a).map(r => {
       const { head, ...own } = r, it = this.row(own), { sections, tree, ...rest } = it
-      return { ...rest, study: this.study(it, head ?? ''), cards: r.cards, files: r.files, readable: r.files > 0 || !!wordsOf(sections), excerpt: (treeText(tree) + ' ' + strip(sections.map(s => s.html).join(' ').replace(/ ?<a href="#\/item\/\d+\?page=[^>]*>[^<]*<\/a>/g, ''))).trim().slice(0, 180) }
+      return { ...rest, study: this.study(it, head ?? ''), cards: r.cards, files: r.files, readable: r.files > 0 || !!wordsOf(sections), lacks: lacksPaper(it, r.files), excerpt: (treeText(tree) + ' ' + strip(sections.map(s => s.html).join(' ').replace(/ ?<a href="#\/item\/\d+\?page=[^>]*>[^<]*<\/a>/g, ''))).trim().slice(0, 180) }
     })
   }
   addFile(itemId: number, name: string, stored: string): number {
@@ -180,6 +181,13 @@ export class Library {
     this.db.run('update files set text=?, pages=? where id=?', text, pages, id)
     this.index(this.db.get('select item_id i from files where id=?', id)!.i)
   }
+  awaited(id: number) {
+    const r = this.db.get('select * from items where id=?', id), it = r && this.row(r)
+    if (!it || !lacksPaper(it, this.db.get('select count(*) k from files where item_id=?', id)!.k)) return
+    this.clearFill(id, true)
+    if (!it.tags.includes('read') && !it.tags.includes('to-read')) this.db.run('update items set tags=? where id=?', tagText([...it.tags, 'to-read']), id)
+  }
+  moveFile(id: number, to: number) { this.db.run('update files set item_id=? where id=?', to, id); this.index(to) }
   removeFile(id: number): string {
     const f = this.db.get('select * from files where id=?', id)
     if (!f) return ''

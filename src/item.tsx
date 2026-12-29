@@ -18,6 +18,8 @@ import { swapTag } from './reading.tsx'
 import { Recap, StudyPick } from './papers.tsx'
 import { Guidance } from './guidance.tsx'
 import { MarkList } from './marks.tsx'
+import { lacksPaper } from '../core/where.ts'
+import { Attached, Missing } from './missing.tsx'
 
 export async function addPdf(itemId: number, f: File) {
   const id = await attempt(async () => api.attach(itemId, f.name, new Uint8Array(await f.arrayBuffer())))
@@ -44,7 +46,7 @@ export function ItemPage({ id, q, onCard, settings, change }: { id: number; q: U
   const [cards] = useData(() => api.browse(`item:${id}`), [id])
   const [near] = useData(() => api.near(id), [id]), model = useAi(), fills = filling.use(), all = fillingAll.use()
   const [marks, reloadMarks] = useData(() => api.marks(id), [id]), [jump, setJump] = useState<{ id: number } | null>(null), [drop, setDrop] = useState(0)
-  const [peek, setPeek] = useState(0), [shown, setShown] = useState(false), [sure, setSure] = useState(false)
+  const [peek, setPeek] = useState(0), [shown, setShown] = useState(false), [sure, setSure] = useState(false), [every, setEvery] = useState(0)
   const [desk, setDesk] = useState(false), [layout, setLayout] = useState<Layout>('both'), [share, setShare] = useState(() => half(+(localStorage.getItem('share') ?? 0.5))), ours = useRef(false), page = useRef<HTMLDivElement>(null)
   const out = reader.use(), filled = screenful.use().on, popped = out.item === id, wasOut = useRef(popped)
   const [mate, setMate] = useState<number | null>(null), [mated, setMated] = useState<Mate | null>(null), [choosing, setChoosing] = useState(false), input = useRef<HTMLInputElement>(null)
@@ -85,8 +87,8 @@ export function ItemPage({ id, q, onCard, settings, change }: { id: number; q: U
   const removeFile = async (f: number) => { if (popped && out.file === f) native.readerClose(); await attempt(api.removeFile(f)); reload(); reloadMarks() }
   const auto = async () => { const r = await api.suggest([it.topic, ...it.sections.map(s => strip(s.html))].join(' '), it.title); if (!r.systems.length && !r.specialty) return toast('There is not enough text to suggest from yet.'); edit({ systems: r.systems.length ? r.systems : it.systems, specialty: r.specialty || it.specialty }) }
   const trash = async () => { if (popped) native.readerClose(); await flush(); await attempt(api.trashItem(id, true)); refresh(); go('library'); toast('Moved to trash', { label: 'Undo', run: async () => { await attempt(api.trashItem(id, false)); refresh(); go('item/' + id) } }) }
-  const attach = async (f?: File) => { if (!f) return; const r = await addPdf(id, f); if (r && !it.title && r.title) edit({ title: r.title }); reload() }
-  const reading = reads, busyFill = fills.jobs[id], auto1 = loaded.fills.filter(f => f.state === 'filled'), found = near ?? []
+  const attach = async (f?: File) => { if (!f) return; const had = lacks; if (had) await flush(); const r = await addPdf(id, f); if (r && !it.title && r.title) edit({ title: r.title }); reload(); if (had) { refresh(); if (r?.text.trim() && free && !fillingAll.get().job) startFill(id) } }
+  const reading = reads, lacks = lacksPaper(it, loaded.files.length), busyFill = fills.jobs[id], auto1 = loaded.fills.filter(f => f.state === 'filled'), found = near ?? []
   const covered = (key: string) => it.kind === 'case' && it.tags.includes('to-read') && !shown && ANSWERS.includes(key) && auto1.some(f => f.key === key)
   const refill = async () => { await flush(); await attempt(api.clearFill(id, true)); startFill(id) }
   const wipe = async () => { await flush(); await attempt(api.clearFill(id, false)); refresh() }
@@ -96,11 +98,12 @@ export function ItemPage({ id, q, onCard, settings, change }: { id: number; q: U
   const s0 = loaded.source, cited = [s0.authors && s0.authors.split(', ')[0] + (s0.authors.includes(',') ? ' and others' : ''), s0.journal, s0.year].filter(Boolean).join(', ')
   const text = !file && reading && !!wordsOf(it.sections), readable = !!file || text, paired = desk && reading && readable && mate !== 0, pane = !popped && (!!file || (desk && text)), only = desk && pane && layout !== 'both' ? layout : ''
   const parts = [...(reading && (desk || popped) && !it.sections.some(s => s.key === 'notes') ? [{ key: 'notes', label: 'Notes', html: '' }] : []), ...it.sections].filter(s => file || !text || !(desk || popped) || (s.key !== 'fulltext' && s.key !== 'abstract')).sort((a, b) => desk ? +(b.key === 'notes') - +(a.key === 'notes') : 0)
+  const empty = (key: string) => lacks && every !== id && kindOf(it.kind).sections().some(s => s.key === key) && [loaded, it].every(x => !x.sections.some(s => s.key === key && (strip(s.html).trim() || /<(img|table)/.test(s.html)))), hidden = parts.filter(s => empty(s.key)).length
   const popOut = async () => { await flush(); const p = places.get(file?.id ?? 0); setDesk(true); const r = await attempt(native.readerOpen(id, file?.id ?? 0, p ? `${p.page}_${p.part.toFixed(4)}` : '')); ours.current = !!r?.two && (ours.current || !r.was) }
   const pickNote = (n: number) => { if (desk) return pair(n); setPeek(p => p === n ? 0 : n) }
   const beside = async (n: number) => { if (reading) { pair(n); return enter() } await flush(); carried = ours.current; ours.current = false; go(`item/${n}?with=${id}`) }
   const side = !!peek || (!desk && !file && it.kind !== 'review' && found.length > 0)
-  const source = file ? 'the PDF' : 'the paper'
+  const source = file ? 'the PDF' : lacks ? 'the abstract' : 'the paper'
   const saved = <Saved state={state} />
   const readBtn = (it.kind === 'article' || it.kind === 'case') && (it.tags.includes('read') ? null : <button onClick={finish}><BookOpenCheck size={15} />Mark as read</button>)
   const cardBtns = <><button onMouseDown={e => e.preventDefault()} onClick={make} title="Select text first to start from it"><Plus size={15} />Make card</button><button disabled={!!busy.job} onMouseDown={e => e.preventDefault()} onClick={async () => { const t = getSelection()?.toString().trim() ?? '', text = t.length > 60 && under('.entry, .words') ? t : undefined, of = about(); await Promise.all([...pending].map(f => f())); setDraft({ text, of }) }} title="The model writes cards for you to approve"><Sparkles size={15} />{busy.job ? 'Drafting…' : 'Draft cards'}</button></>
@@ -127,22 +130,24 @@ export function ItemPage({ id, q, onCard, settings, change }: { id: number; q: U
         {popped && !desk && <div className="notice row wrap"><span className="grow">The article is open in its own window.</span>{backBtn}</div>}
         {it.trashed && <p className="notice">This entry is in the trash. <button onClick={async () => { await attempt(api.trashItem(id, false)); reload() }}>Restore</button></p>}
         {it.kind === 'review' && <ReviewState id={id} flush={flush} reload={reload} />}
-        <div className="kindline"><KindIcon kind={it.kind} size={15} />{kindOf(it.kind).name}</div>
+        <div className="kindline"><KindIcon kind={it.kind} size={15} />{kindOf(it.kind).name}{reading && !lacks && (file || it.sections.some(s => s.key === 'fulltext' && s.html)) && <Attached pdf={!!file} />}</div>
         <Title it={it} edit={edit} />
         <div className="meta"><Systems value={it.systems} onChange={systems => edit({ systems })} /><Specialty value={it.specialty} onChange={specialty => edit({ specialty })} />{reading && <StudyPick value={it.source.study ?? loaded.study} onChange={study => edit({ source: { ...it.source, study } })} />}
           <button className="chip" onClick={auto} title="Fill in organ system and specialty from the text"><Wand2 size={13} />Suggest</button><Tags value={it.tags} onChange={tags => edit({ tags })} /></div>
         {(it.kind === 'article' || (it.kind === 'case' && Object.keys(it.source).some(k => k !== 'notion' && k !== 'study'))) && <details className="cite" open={!cited}><summary>{cited || 'Where it was published'}</summary><div className="source">{SOURCE.map(([k, n]) => <label key={k}>{n}<input value={it.source[k] ?? ''} onChange={e => edit({ source: { ...it.source, [k]: e.target.value } })} /></label>)}</div></details>}
+        {lacks && !it.trashed && <Missing it={it} onAdd={() => input.current?.click()} />}
         {it.kind === 'article' && loaded.title && <Guidance title={loaded.title} pmid={s0.pmid} year={s0.year} />}
         {recap.length > 0 && <section className="recap" aria-label="In short"><div className="row apart"><h2>In short</h2><button className="icon" aria-label="Remove this summary" title="Remove this summary" onClick={async () => { await attempt(api.dropRecap(id)); refresh() }}><X size={15} /></button></div><Recap id={id} lines={recap} file={!!file} /></section>}
         {it.kind === 'case' && !file && <p className="notice small">Leave out names, dates, record numbers and anything else that could identify a patient.</p>}
         {reading && busyFill && <div className="notice row"><progress value={busyFill.done} max={busyFill.of} aria-label="Filling in the sections" /><span className="grow">{busyFill.done && busyFill.done === busyFill.of - 1 ? 'Checking each line against the paper' : 'Reading the paper and filling in the sections'}</span><button onClick={() => ai.cancel(busyFill.job)}>Stop</button></div>}
-        {reading && !busyFill && loaded.waiting && model?.ready && <div className="notice row wrap"><span className="grow">{all.job ? 'This one is in line to be filled in.' : 'The model can fill this in from the paper.'}</span>{!all.job && <button onClick={() => free ? startFill(id) : setSure(true)}><Sparkles size={15} />Fill in</button>}</div>}
+        {reading && !busyFill && loaded.waiting && model?.ready && <div className="notice row wrap"><span className="grow">{all.job ? 'This one is in line to be filled in.' : `The model can fill this in from ${source}.`}</span>{!all.job && <button onClick={() => free ? startFill(id) : setSure(true)}><Sparkles size={15} />Fill in</button>}</div>}
         {reading && !busyFill && auto1.length > 0 && <div className="notice row wrap"><span className="grow">Written by the model from {source}. Click {auto1.some(f => f.lines.some(l => l.page)) ? 'a page number' : '“source”'} to see the sentence behind a line.</span><div className="row"><button onClick={wipe}>Clear</button><button disabled={!model?.ready} onClick={askFill}>Fill in again</button></div></div>}
-        {reading && !busyFill && !auto1.length && !loaded.waiting && loaded.fills.some(f => f.state === 'none' && f.key !== 'recap') && model?.ready && <div className="notice row wrap"><span className="grow">Some sections are empty.</span><button onClick={askFill}><Sparkles size={15} />Fill in from {source}</button></div>}
+        {reading && !lacks && !busyFill && !auto1.length && !loaded.waiting && loaded.fills.some(f => f.state === 'none' && f.key !== 'recap') && model?.ready && <div className="notice row wrap"><span className="grow">Some sections are empty.</span><button onClick={askFill}><Sparkles size={15} />Fill in from {source}</button></div>}
         {fill && !file && <blockquote className="quote">{fill.quote}</blockquote>}
         {reading && (file || desk || popped) && found.length > 0 && <div className="mine"><h3>Your notes on this</h3><div className="chips">{found.map(m => <button key={m.id} className={'chip' + (peek === m.id ? ' on' : '')} aria-pressed={peek === m.id} title={because(m)} onClick={() => pickNote(m.id)}><KindIcon kind={m.kind} size={14} />{m.title}</button>)}</div></div>}
         {it.kind === 'schema' && <Branches it={it} edit={edit} />}
-        {parts.map(s => covered(s.key) ? s.key === it.sections.find(x => covered(x.key))!.key && <div className="cover" key="cover"><p>The differential, diagnosis and teaching points are filled in. They stay hidden while this case is on your reading list.</p><button onClick={() => setShown(true)}>Show them</button></div> : <section key={id + s.key} className={'part' + (s.key === 'notes' && reading ? ' mynotes' : '')}>{parts.length > 1 && <h2>{s.label}{auto1.some(f => f.key === s.key) && <small>From {source}</small>}</h2>}<RichText html={s.html} label={s.label} placeholder={s.key === 'notes' && reading ? 'Type your notes here' : parts.length > 1 ? '' : 'Start writing'} onChange={html => edit({ parts: { [s.key]: html } })} /></section>)}
+        {parts.filter(s => !empty(s.key)).map(s => covered(s.key) ? s.key === it.sections.find(x => covered(x.key))!.key && <div className="cover" key="cover"><p>The differential, diagnosis and teaching points are filled in. They stay hidden while this case is on your reading list.</p><button onClick={() => setShown(true)}>Show them</button></div> : <section key={id + s.key} className={'part' + (s.key === 'notes' && reading ? ' mynotes' : '')}>{parts.length > 1 && <h2>{s.label}{auto1.some(f => f.key === s.key) && <small>From {source}</small>}</h2>}<RichText html={s.html} label={s.label} placeholder={s.key === 'notes' && reading ? 'Type your notes here' : parts.length > 1 ? '' : 'Start writing'} onChange={html => edit({ parts: { [s.key]: html } })} /></section>)}
+        {hidden > 0 && <p className="quiet small">{plural(hidden, 'empty section')} hidden until the article is attached. <button className="plain" onClick={() => setEvery(id)}>Show {hidden === 1 ? 'it' : 'them'}</button></p>}
         <MarkList marks={marks ?? []} files={loaded.files} onJump={m => { if (popped) return tellOther({ kind: 'show', item: id, file: m.fileId, mark: m.id }); if (only === 'note') setLayout('both'); setFileId(m.fileId); setPeek(0); setJump({ id: m.id }) }} onCard={m => cardOf(m)} onAll={cardsFrom} />
         <footer className="related">
           <div><h3>Files</h3>{loaded.files.map(f => <div className="row" key={f.id}><button className="plain" onClick={() => { setFileId(f.id); if (popped) tellOther({ kind: 'show', item: id, file: f.id }) }}><FileText size={15} />{f.name}</button><button className="icon" aria-label={`Remove ${f.name}`} onClick={() => marks?.some(m => m.fileId === f.id) ? setDrop(f.id) : removeFile(f.id)}><Trash2 size={14} /></button></div>)}

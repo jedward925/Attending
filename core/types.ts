@@ -13,7 +13,7 @@ export interface Item {
   id: number; kind: ItemKind; title: string; specialty: string; systems: string[]; topic: string; tags: string[]
   sections: Section[]; tree: TreeNode[]; source: Source; created: number; modified: number; pinned: boolean; trashed: boolean
 }
-export interface ItemSummary extends Omit<Item, 'sections' | 'tree' | 'source'> { source: Source; cards: number; files: number; excerpt: string; readable: boolean; study: Study | '' }
+export interface ItemSummary extends Omit<Item, 'sections' | 'tree' | 'source'> { source: Source; cards: number; files: number; excerpt: string; readable: boolean; lacks: boolean; study: Study | '' }
 export interface FillLine { text: string; quote: string; page: number; own?: boolean }
 export interface Fill { key: string; lines: FillLine[]; model: string; made: number; state: 'filled' | 'edited' | 'none' }
 export type ItemPatch = Pick<Item, 'id'> & Partial<Item> & { parts?: Record<string, string> }

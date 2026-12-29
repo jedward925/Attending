@@ -65,13 +65,14 @@ export const PaperRow = ({ p, children, about, leave }: { p: Paper; children: Re
   <details onToggle={e => { if (e.currentTarget.open) setOpen(true) }}><summary><b>{p.title}</b><small>{about ?? <>{[p.authors.split(', ').slice(0, 1).join() + (p.authors.includes(',') ? ' et al.' : ''), p.journal, p.year].filter(Boolean).join(', ')}{p.pmcid ? '. Free full text' : ''}</>}</small></summary>
     {open && <Guidance title={p.title} pmid={p.pmid} year={p.year} leave={leave} />}
     {p.abstract.map((a, i) => <p key={i}>{a.label && <b>{a.label}. </b>}{a.text}</p>)}{!p.abstract.length && <p className="quiet">PubMed has no abstract for this one.</p>}
+    {!p.pmcid && <p className="quiet small">The full text is not free on PubMed. Saving this keeps the abstract, and you add the PDF yourself.</p>}
     <div className="row">{children}<button onClick={() => ai.openPaper(p.pmid)}><ExternalLink size={14} />PubMed</button></div></details>
 ) }
 const KINDS: [Kind, string][] = [['best', 'Reviews, guidelines and trials'], ['guideline', 'Guidelines only'], ['trial', 'Randomized trials only'], ['any', 'Everything']]
 export function PaperSearch({ onClose }: { onClose: () => void }) {
   const [t, setT] = useState(''), [kind, setKind] = useState<Kind>('best'), [busy, setBusy] = useState(''), [list, setList] = useState<Paper[] | null>(null), [added, setAdded] = useState<Record<string, number>>({})
   const run = async (k = kind) => { if (!t.trim()) return; setBusy('search'); const r = await attempt(ai.papers(t, k)); if (r) setList(r); setBusy('') }
-  const add = async (p: Paper) => { setBusy(p.pmid); const r = await attempt(ai.addPaper(p.pmid)); setBusy(''); if (!r) return; setAdded(a => ({ ...a, [p.pmid]: r.id })); refresh(); toast(r.existed ? 'Already in your library' : r.full ? 'Saved with its full text, ready to read offline' : 'Saved with its abstract. The full text is not free to download.') }
+  const add = async (p: Paper) => { setBusy(p.pmid); const r = await attempt(ai.addPaper(p.pmid)); setBusy(''); if (!r) return; setAdded(a => ({ ...a, [p.pmid]: r.id })); refresh(); toast(r.existed ? 'Already in your library' : r.full ? 'Saved with its full text, ready to read offline' : 'Saved under Need the PDF. The full text is not free to download.') }
   return (
     <Dialog wide title="Find articles" onClose={onClose}>
       <form className="row" onSubmit={e => { e.preventDefault(); run() }}><input data-focus type="search" className="grow" aria-label="Search PubMed" placeholder="For example: SGLT2 inhibitors acute heart failure" value={t} onChange={e => setT(e.target.value)} /><select aria-label="Type of article" value={kind} onChange={e => { const k = e.target.value as Kind; setKind(k); run(k) }}>{KINDS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select><button className="primary" disabled={!!busy || !t.trim()}><Search size={15} />{busy === 'search' ? 'Searching…' : 'Search'}</button></form>

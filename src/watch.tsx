@@ -4,6 +4,7 @@ import type { WatchRow } from '../core/ai/tasks.ts'
 import { ai, attempt, go, refresh, toast, useData } from './api.ts'
 import { jobId, store } from './ai.tsx'
 import { plural } from './ui.tsx'
+import { saidSaved } from './missing.tsx'
 
 const state = store({ job: '', failed: '', done: 0 })
 async function look() {
@@ -18,7 +19,7 @@ export const shortTitle = (t: string) => t.replace(/:\s+(an? (updated )?(clinica
 
 function Row({ g }: { g: WatchRow }) {
   const [open, setOpen] = useState(false), [busy, setBusy] = useState(false)
-  const save = async () => { setBusy(true); const r = await attempt(ai.saveReading(g.pmid)); setBusy(false); if (r) { refresh(); toast(r.full ? 'Saved with its full text' : 'Saved with its abstract', { label: 'Open', run: () => go('item/' + r.id) }) } }
+  const save = async () => { setBusy(true); const r = await attempt(ai.saveReading(g.pmid)); setBusy(false); if (r) { refresh(); saidSaved(r) } }
   return (
     <details onToggle={e => { if (e.currentTarget.open) setOpen(true) }}>
       <summary><b title={g.title}>{shortTitle(g.title)}</b><ChevronRight size={16} />

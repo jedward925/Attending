@@ -321,7 +321,7 @@ try {
     await p.locator('.rail').getByRole('button', { name: 'Library' }).click(); await btn('Find articles').click()
     await p.getByLabel('Search PubMed').fill('diuretics'); await p.keyboard.press('Enter')
     await p.locator('.papers summary', { hasText: 'High-dose' }).click(); await shot('42-papers')
-    await p.locator('.papers details[open]').getByRole('button', { name: 'Add to library' }).click(); await p.getByText(/Already in your library|full text/).first().waitFor()
+    await p.locator('.papers details[open]').getByRole('button', { name: 'Add to library' }).click(); await p.locator('.toasts').getByText(/Already in your library|full text/).first().waitFor()
     await p.locator('.papers details[open]').getByRole('button', { name: 'Open in library' }).click(); await p.getByText('We gave diuretics').waitFor()
   })
   await step('an outdated card is left out and the guideline sentence is shown', async () => {
@@ -334,6 +334,18 @@ try {
     const b = p.locator('.entry .banner'); await b.getByText('Newer guidance on heart failure').waitFor(); assert.deepEqual(await b.locator('li b').allInnerTexts(), ['2026 ESC Guidelines for the management of heart failure']); await shot('43-newer-guidance')
     const none = (await call('createItem', 'article', { title: 'Gout: A Review', source: { year: '2024' } })).value; await p.evaluate(i => { location.hash = '#/item/' + i }, none); await p.getByText('No newer guideline on gout was found').waitFor(); assert.equal(await p.locator('.banner').count(), 0); await shot('44-no-newer-guidance')
     await call('trashItem', id, true); await call('trashItem', none, true)
+  })
+  await step('an article without its PDF says so and points to the journal, and the PDF moves it to the reading list', async () => {
+    const id = (await call('createItem', 'article', { title: 'Sample disease of the lung', tags: ['to-read'], source: { doi: '10.1000/lung(1)', journal: 'BMJ', year: '2024', authors: 'Doe J' }, sections: [{ key: 'bottom-line', label: 'Bottom line', html: '<p>Short.</p>' }, { key: 'question', label: 'Question', html: '' }, { key: 'methods', label: 'Methods', html: '' }, { key: 'abstract', label: 'Abstract', html: '<p>This review covers the lung.</p>' }] })).value
+    const full = (await call('createItem', 'article', { title: 'Sample disease with its text', tags: ['to-read'], source: { doi: '10.1000/full' }, sections: [{ key: 'fulltext', label: 'Full text', html: '<p>All of it.</p>' }] })).value
+    await p.locator('.rail').getByRole('button', { name: 'Reading' }).click(); await p.getByRole('radio', { name: /^To read \(1\)/ }).click(); await p.locator('.entry-row', { hasText: 'with its text' }).waitFor(); assert.equal(await p.locator('.entry-row', { hasText: 'of the lung' }).count(), 0)
+    await p.getByRole('radio', { name: /^Need the PDF/ }).click(); const row = p.locator('.entry-row', { hasText: 'of the lung' }); await row.waitFor(); assert.equal(await row.getByRole('link', { name: 'Open at BMJ' }).getAttribute('href'), 'https://doi.org/10.1000/lung(1)'); await shot('60-need-pdf')
+    const out = []; app.process().stdout.on('data', d => out.push(String(d))); await row.getByRole('link').click(); for (let i = 0; i < 30 && !out.join('').includes('would open'); i++) await p.waitForTimeout(50); assert.match(out.join(''), /would open https:\/\/doi\.org\/10\.1000\/lung/)
+    await row.getByRole('button').first().click(); const b = p.getByRole('complementary', { name: 'Article not attached' }); await b.getByText('Only its abstract is saved here').waitFor(); await p.getByRole('textbox', { name: 'Bottom line' }).waitFor(); assert.equal(await p.getByRole('textbox', { name: 'Methods' }).count(), 0); await shot('61-not-attached'); await p.emulateMedia({ colorScheme: 'dark' }); await shot('62-not-attached-dark'); await p.emulateMedia({ colorScheme: 'light' })
+    await p.getByText('2 empty sections hidden').getByRole('button', { name: 'Show them' }).click(); await p.getByRole('textbox', { name: 'Methods' }).waitFor()
+    await p.locator('.related input[type=file]').setInputFiles(pdfPath); await p.getByText('PDF attached').waitFor(); assert.equal(await b.count(), 0); await shot('63-attached'); assert.ok(!(await call('items', {})).value.find(i => i.id === id).lacks)
+    await p.locator('.rail').getByRole('button', { name: 'Reading' }).click(); await p.getByRole('radio', { name: /^To read \(2\)/ }).click(); await p.locator('.entry-row', { hasText: 'of the lung' }).waitFor(); await shot('64-to-read')
+    await call('trashItem', id, true); await call('trashItem', full, true)
   })
   await step('OpenEvidence opens in the app and its answer is checked', async () => {
     await p.locator('.rail').getByRole('button', { name: 'Ask', exact: true }).click(); await p.getByRole('radio', { name: 'OpenEvidence' }).click()
@@ -359,8 +371,10 @@ try {
   await step('recommended reading', async () => {
     await p.locator('.rail').getByRole('button', { name: 'Reading' }).click(); await p.getByRole('button', { name: /^Find (more )?articles$/ }).click()
     await p.getByRole('heading', { name: 'Topics in your notes' }).waitFor(); await btn('Find more articles').waitFor(); await p.locator('.papers summary').first().click(); await shot('30-reading')
-    await p.locator('.papers details[open]').getByRole('button', { name: 'Save to read' }).click(); await p.getByRole('radio', { name: 'To read (1)' }).click()
-    await shot('31-toread'); await btn('Mark as read').click(); await p.getByText('Articles you save from the suggestions wait here.').waitFor(); await p.getByRole('radio', { name: 'Read', exact: true }).click(); await btn('Read again').waitFor()
+    await p.locator('.papers details[open]').getByRole('button', { name: 'Save to read' }).click(); await p.locator('.toasts').getByText('Saved under Need the PDF').waitFor()
+    await p.getByRole('radio', { name: 'To read', exact: true }).click(); await p.getByText('Articles you can read in full wait here.').waitFor(); await p.getByRole('radio', { name: /^Need the PDF/ }).click(); await p.locator('.entry-row').first().waitFor()
+    const x = (await call('items', {})).value.find(i => i.lacks && i.tags.includes('to-read')), it = (await call('item', x.id)).value; await call('saveItem', { id: x.id, sections: [...it.sections, { key: 'fulltext', label: 'Full text', html: '<p>All of it.</p>' }] }); await btn('Today').click(); await p.locator('.rail').getByRole('button', { name: 'Reading' }).click(); await p.getByRole('radio', { name: 'To read (1)' }).click()
+    await shot('31-toread'); await btn('Mark as read').click(); await p.getByText('Articles you can read in full wait here.').waitFor(); await p.getByRole('radio', { name: 'Read', exact: true }).click(); await btn('Read again').waitFor()
   })
   await step('second brain: web and pages', async () => {
     await p.locator('.rail').getByRole('button', { name: 'Second brain' }).click(); await p.locator('.webstage canvas').waitFor(); await p.waitForTimeout(400); await shot('43-web')
@@ -377,7 +391,7 @@ try {
     for (const t of await p.locator('.recs summary').allInnerTexts()) assert.match(t, /JAMA, 2025, Review article/)
     const first = await gaps.locator('summary b').first().innerText(); await gaps.locator('summary').first().click(); await shot('56-home-open'); await gaps.getByRole('button', { name: 'Not interested' }).first().click()
     await p.waitForFunction(t => ![...document.querySelectorAll('.recs summary b')].some(b => b.textContent === t), first); await gaps.locator('details').nth(2).waitFor()
-    const next = await gaps.locator('summary b').first().innerText(); await gaps.locator('summary').first().click(); await gaps.getByRole('button', { name: 'Save to read' }).first().click(); await p.getByText(/^Saved with its/).waitFor()
+    const next = await gaps.locator('summary b').first().innerText(); await gaps.locator('summary').first().click(); await gaps.getByRole('button', { name: 'Save to read' }).first().click(); await p.getByText(/^Saved (with its full text|under Need the PDF)/).waitFor()
     assert.ok((await call('items', {})).value.some(i => i.title === next && i.tags.includes('to-read')))
     assert.deepEqual(await p.locator('.today h2').allInnerTexts(), ['Recommended reading', 'Guideline watch', 'Organ systems', 'Recent entries'])
   })

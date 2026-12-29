@@ -16,6 +16,14 @@ export async function finishClips() {
         const r = file ? await readPdf(file).catch(() => null) : null
         const right = !file || !r || await api.keepsPdf(id, file.id)
         if (!right) toast('That PDF was a different document, so only the details were saved. Open the article’s PDF in Chrome and click the button there.')
+        const to = right && file && !it.source.doi && !it.source.pmid ? await api.settle(id) : id
+        if (to !== id) {
+          if (location.hash.startsWith(`#/item/${id}`)) go('item/' + to)
+          refresh(); toast('PDF added to the article you already had', { label: 'Open', run: () => go('item/' + to) })
+          const s = await ai.status()
+          if (s.ready && s.provider === 'local' && !fillingAll.get().job) startFill(to)
+          continue
+        }
         await ai.enrich(id, right ? r?.title ?? '' : '').catch(() => null)
         refresh()
         const s = await ai.status()
@@ -27,6 +35,7 @@ export async function finishClips() {
 hear(e => {
   if (e.kind !== 'clipped') return
   refresh()
+  if (e.lacks) toast('Chrome could not get that PDF. Open the PDF itself in Chrome and click the button there.', { label: 'Open', run: () => go('item/' + e.item) })
   if (e.status !== 'have') { toast(e.status === 'added' ? 'PDF added from Chrome' : 'Article saved from Chrome', { label: 'Open', run: () => go('item/' + e.item) }); finishClips() }
 })
 

@@ -13,7 +13,7 @@ import { CONDITIONS } from '../core/guidelines.ts'
 
 type Outside = Exclude<ProviderId, 'local'>
 
-export type AiEvent = { kind: 'status' } | { kind: 'text' | 'stage'; job: string; text: string } | { kind: 'progress'; job: string; done: number; of: number } | { kind: 'web'; web: Web } | { kind: 'filled'; item: number } | { kind: 'clipped'; item: number; title: string; status: string } | { kind: 'reader'; reader: Reader } | { kind: 'full'; on: boolean }
+export type AiEvent = { kind: 'status' } | { kind: 'text' | 'stage'; job: string; text: string } | { kind: 'progress'; job: string; done: number; of: number } | { kind: 'web'; web: Web } | { kind: 'filled'; item: number } | { kind: 'clipped'; item: number; title: string; lacks: boolean; status: string } | { kind: 'reader'; reader: Reader } | { kind: 'full'; on: boolean }
 
 export function createAi(core: () => Core, dir: string, memoryOnly: boolean, visit: (url: string) => void, send: (e: AiEvent) => void) {
   mkdirSync(dir, { recursive: true, mode: 0o700 })

@@ -7,7 +7,7 @@ import { ago, Confirm, Dialog, KindIcon, plural, Seg, SystemIcon } from './ui.ts
 import { addPdf } from './item.tsx'
 import { PaperSearch } from './learn.tsx'
 import { useAi } from './ai.tsx'
-import { fillingAll, startFillAll } from './beside.tsx'
+import { fillingAll, startFill, startFillAll } from './beside.tsx'
 import { ai } from './api.ts'
 import { ByType } from './papers.tsx'
 import { CASE, GROUPS } from '../core/studies.ts'
@@ -15,6 +15,7 @@ import { CASE, GROUPS } from '../core/studies.ts'
 
 export async function importPdfs(files: File[], preset = {}) {
   let last = 0
+  const joined: number[] = []
   for (const f of files) {
     const id = await attempt(api.createItem('article', { title: f.name.replace(/\.pdf$/i, ''), ...preset }))
     if (!id) continue
@@ -25,13 +26,16 @@ export async function importPdfs(files: File[], preset = {}) {
       const s = await api.suggest(r.text.slice(0, 6000), r.title)
       const doi = r.text.slice(0, 8000).match(/\b10\.\d{4,9}\/[^\s"<>]+[^\s"<>.,;)]/)?.[0]
       await api.saveItem({ id, ...(r.title.length > 12 && !/\.(docx?|pdf|indd|tex)$|^microsoft word/i.test(r.title) ? { title: r.title } : {}), ...(!('systems' in preset) ? s : {}), source: doi ? { doi } : {} })
+      const to = doi ? await api.settle(id) : id
+      if (to !== id) { last = to; joined.push(to); continue }
     }
     last = id
   }
   refresh()
   if (!last) return
-  if (files.length === 1) return go('item/' + last)
-  toast('Articles added')
+  if (joined.length) toast(joined.length === 1 ? 'PDF added to the article you already had' : `${joined.length} PDFs added to articles you already had`)
+  if (files.length === 1) { go('item/' + last); if (joined.length) { const s = await ai.status(); if (s.ready && s.provider === 'local' && !fillingAll.get().job) startFill(last) } return }
+  if (joined.length < files.length) toast('Articles added')
   const s = await ai.status()
   if (s.ready && s.provider === 'local') startFillAll()
 }
@@ -63,7 +67,7 @@ export function LibraryPage({ q, group, setGroup, onNew }: { q: URLSearchParams;
     <div className="entry-row" key={i.id}>
       {kind === 'script' && <input type="checkbox" aria-label={`Compare ${i.title}`} checked={compare.includes(i.id)} onChange={e => setCompare(c => e.target.checked ? [...c, i.id].slice(-3) : c.filter(x => x !== i.id))} />}
       <button onClick={() => go('item/' + i.id)}><KindIcon kind={i.kind} size={19} /><span><b>{i.pinned && <Pin size={13} aria-label="Pinned" />}{i.title || 'Untitled'}</b><small>{i.excerpt || kindOf(i.kind).name}</small></span>
-        <span className="side"><small>{i.systems.map(systemName).join(', ')}</small><small>{i.files > 0 && <FileText size={12} aria-label="Has PDF" />}{i.cards > 0 && `${plural(i.cards, 'card')} · `}{(i.kind === 'article' || i.kind === 'case') && i.tags.includes('to-read') ? 'To read' : ago(i.modified)}</small></span></button>
+        <span className="side"><small>{i.systems.map(systemName).join(', ')}</small><small>{i.files > 0 && <><FileText size={12} />PDF · </>}{i.lacks && 'Needs PDF · '}{i.cards > 0 && `${plural(i.cards, 'card')} · `}{(i.kind === 'article' || i.kind === 'case') && i.tags.includes('to-read') && !i.lacks ? 'To read' : ago(i.modified)}</small></span></button>
     </div>
   )
   return (
