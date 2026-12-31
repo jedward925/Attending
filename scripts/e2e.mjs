@@ -74,6 +74,17 @@ try {
     await p.getByRole('dialog').waitFor({ state: 'detached' })
     await p.locator('.related').getByText('[...]').waitFor()
   })
+  await step('a blank is added first, then filled in', async () => {
+    await btn('Make card').click()
+    const box = p.getByRole('dialog'), text = box.getByRole('textbox', { name: 'Text', exact: true }), words = async w => assert.equal((await text.innerText()).trim(), w)
+    await text.click(); await p.keyboard.type('Treat with '); await box.getByRole('button', { name: 'Add blank' }).click(); await words('Treat with {{c1::}}')
+    await box.getByRole('button', { name: 'Add card' }).click(); await p.getByText('One of the blanks is empty').waitFor()
+    await text.click(); await p.keyboard.press('Meta+ArrowRight'); await p.keyboard.press('ArrowLeft'); await p.keyboard.press('ArrowLeft')
+    await p.keyboard.type('furosemide'); await p.keyboard.press('Tab'); await p.keyboard.type(' and watch '); await p.keyboard.press('Meta+Shift+c'); await p.keyboard.type('potassium'); await p.keyboard.press('Meta+Shift+c'); await p.keyboard.type(' daily')
+    await words('Treat with {{c1::furosemide}} and watch {{c2::potassium}} daily'); await box.getByText('Makes 2 cards').waitFor(); await shot('03-blanks')
+    await box.getByRole('button', { name: 'Add card' }).click(); await box.waitFor({ state: 'detached' })
+    await call('undo'); await p.evaluate(() => { location.hash = '#/today' })
+  })
   await step('schema outline builds a tree', async () => {
     await call('createItem', 'schema', { title: 'Acute kidney injury', systems: ['renal'], specialty: 'nephrology' }).then(r => p.evaluate(id => { location.hash = '#/item/' + id }, r.value))
     await p.getByRole('textbox', { name: 'Branch, level 1' }).first().click()

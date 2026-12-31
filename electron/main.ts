@@ -6,6 +6,7 @@ import { createAi, type AiEvent } from './ai.ts'
 import { createWeb } from './oe.ts'
 import { createDesk } from './desk.ts'
 import type { Box } from '../core/screens.ts'
+import { createPages } from './page.ts'
 import { chromeSetup, fromChrome, helper, inboxOf } from './chrome.ts'
 
 const HIDDEN = process.env.ATTENDING_HIDDEN === '1'
@@ -30,6 +31,8 @@ let win: BrowserWindow | null = null
 const send = (e: AiEvent) => { for (const w of [win, e.kind === 'web' || e.kind === 'clipped' ? null : desk.window()]) if (w && !w.isDestroyed()) w.webContents.send('ai', e) }
 const desk = createDesk(() => win, frame, HIDDEN, reader => send({ kind: 'reader', reader }))
 const web = createWeb(() => win, HIDDEN, visit, state => send({ kind: 'web', web: state }))
+
+const pages = createPages(() => core)
 
 function serve(request: Request): Response {
   const url = new URL(request.url)
@@ -80,6 +83,7 @@ const native: Record<string, (...a: any[]) => unknown> = {
   },
   ...web.api,
   ...desk.api,
+  ...pages,
   chromeState: () => ({ ...chrome.state(), can: app.isPackaged }),
   chromeSetUp: () => { if (!app.isPackaged) throw new Error('This works in the installed app only.'); chrome.setUp(); if (!HIDDEN) shell.showItemInFolder(chrome.folder); return chrome.folder },
   chromeShow: () => { if (!HIDDEN) shell.showItemInFolder(chrome.folder) },
@@ -137,7 +141,7 @@ else {
     openWindow()
     screen.on('display-added', desk.screensChanged)
     screen.on('display-removed', desk.screensChanged)
-    try { if (app.isPackaged) chrome.refresh(); shut = inboxOf(() => core, INBOX, r => send({ kind: 'clipped', item: r.id, title: r.title, status: r.status, lacks: !!r.lacks })) } catch (e) { console.error('chrome', e) }
+    try { if (app.isPackaged) chrome.refresh(); shut = inboxOf(() => core, INBOX, r => send({ kind: 'clipped', item: r.id, title: r.title, status: r.status, lacks: !!r.lacks, web: !!r.web })) } catch (e) { console.error('chrome', e) }
     const backup = () => { try { core.dailyBackup() } catch (e) { console.error('backup', e) } }
     setTimeout(backup, 4000)
     setInterval(backup, 3600000)

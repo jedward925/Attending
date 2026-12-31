@@ -14,7 +14,7 @@ const wire = new BroadcastChannel('attending'), wired = new Set<(n: Note) => voi
 export const tellOther = (n: Note) => wire.postMessage(n)
 export const fromOther = (f: (n: Note) => void) => { wired.add(f); return () => { wired.delete(f) } }
 wire.onmessage = e => { if (e.data.kind === 'changed') refresh(); else wired.forEach(f => f(e.data)) }
-const SHARED = new Set(['addMark', 'setMark', 'dropMark', 'saveNote', 'undo', 'removeFile', 'trashItem', 'destroyItem', 'emptyTrash', 'deleteNotes', 'accept'])
+const SHARED = new Set(['addMark', 'setMark', 'dropMark', 'saveNote', 'undo', 'removeFile', 'swapFile', 'trashItem', 'destroyItem', 'emptyTrash', 'deleteNotes', 'accept'])
 export const api = new Proxy({} as Api, { get: (_, m: string) => async (...a: unknown[]) => { const v = unwrap(await window.bridge.call(m, a)); if (SHARED.has(m)) tellOther({ kind: 'changed' }); return v } })
 type Async<T> = { [K in keyof T]: T[K] extends (...a: infer A) => infer R ? (...a: A) => Promise<Awaited<R>> : never }
 export const ai = new Proxy({} as Async<AiApi>, { get: (_, m: string) => async (...a: unknown[]) => unwrap(await window.bridge.ai(m, a)) })
@@ -36,6 +36,7 @@ export const native = {
   chromeSetUp: () => window.bridge.native('chromeSetUp', []).then(unwrap) as Promise<string>,
   chromeShow: () => window.bridge.native('chromeShow', []).then(unwrap),
   chromeRemove: () => window.bridge.native('chromeRemove', []).then(unwrap),
+  pagePdf: (id: number) => window.bridge.native('pagePdf', [id]).then(unwrap) as Promise<{ file: number; missed: number }>,
   savePdf: (name: string) => window.bridge.native('savePdf', [name]).then(unwrap) as Promise<string>,
 }
 

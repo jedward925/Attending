@@ -93,7 +93,7 @@ export class Cards {
   }
   private check(i: NoteInput) {
     const has = (s?: string) => !!s && (strip(s) !== '' || /<img/i.test(s))
-    if (i.type === 'cloze' && !clozeNumbers(i.fields.text ?? '').length) throw new Error('Hide at least one part of the text first. Select it and press Hide.')
+    if (i.type === 'cloze' && !clozeNumbers(i.fields.text ?? '').length) throw new Error('Add at least one blank first. Press Add blank and type in it, or select words and press Hide.')
     if ((i.type === 'basic' || i.type === 'reversed') && !has(i.fields.front)) throw new Error('The front of the card is empty.')
     if (i.type === 'reversed' && !has(i.fields.back)) throw new Error('The back is empty, so there is nothing to reverse.')
     if (i.type === 'occlusion' && !this.ords('occlusion', i.fields).length) throw new Error('Draw at least one box on the image first.')

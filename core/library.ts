@@ -1,6 +1,6 @@
 import type { Db } from './db.ts'
 import type { FileRow, Fill, FillLine, Item, ItemKind, ItemPatch, ItemSummary, Mark, MarkColor, Section, Source, TreeNode } from './types.ts'
-import { kindOf, withParts, wordsOf } from './taxonomy.ts'
+import { kindOf, WEB_PARTS, withParts, wordsOf } from './taxonomy.ts'
 import { strip, tagList, tagText } from './util.ts'
 import { studyOf, type Study } from './studies.ts'
 import { lacksPaper } from './where.ts'
@@ -61,7 +61,7 @@ export class Library {
     const source = this.db.get('select 1 x from files where item_id=? and length(text)>400', it.id) || it.sections.some(s => (s.key === 'abstract' || s.key === 'fulltext') && !blank(s.html)) || it.source.pmid
     if (!source) return []
     const done = new Set(this.db.all('select key from fills where item_id=?', it.id).map(r => r.key))
-    return kindOf(it.kind).sections().filter(t => !done.has(t.key) && blank(it.sections.find(s => s.key === t.key)?.html ?? ''))
+    return kindOf(it.kind).sections().filter(t => (it.source.study !== 'web' || WEB_PARTS.includes(t.key)) && !done.has(t.key) && blank(it.sections.find(s => s.key === t.key)?.html ?? ''))
   }
   waiting(): number[] { return this.db.all(`select * from items where trashed=0 and kind in ('case', 'article') order by modified desc`).map(r => this.row(r)).filter(i => this.gaps(i).length || this.recapDue(i)).map(i => i.id) }
   fill(id: number, found: { key: string; lines: FillLine[] }[], model: string): number {
@@ -101,6 +101,7 @@ export class Library {
     })
   }
   mark(id: number, title: string) { this.db.run(`update items set source=json_set(source, '$.clip', ?) where id=?`, title, id) }
+  made(id: number, what: string) { this.db.run(`update items set source=json_set(source, '$.made', ?) where id=?`, what, id) }
   clipped(): number[] { return this.db.all(`select id from items where trashed=0 and json_extract(source, '$.clip') is not null order by id`).map(r => r.id) }
   addPart(id: number, part: Section) {
     const it = this.row(this.db.get('select * from items where id=?', id))
@@ -156,7 +157,7 @@ export class Library {
     for (const m of html.matchAll(/href="#\/item\/(\d+)"/g)) if (+m[1] !== id) this.db.run('insert or ignore into links(from_id, to_id) values(?,?)', id, +m[1])
     if (it.trashed) return
     const files = this.db.all('select name, text from files where item_id=?', id)
-    this.db.run(`insert into search(kind, ref, title, body) values('item', ?, ?, ?)`, id, it.title, [it.topic, it.tags.join(' ').replace(/[_:]+/g, ' '), strip(html), treeText(it.tree), Object.entries(it.source).filter(([k]) => k !== 'clip').map(x => x[1]).join(' '), ...this.db.all('select note from marks where file_id in (select id from files where item_id=?)', id).map(m => m.note), ...files.map(f => f.name + ' ' + f.text)].join(' '))
+    this.db.run(`insert into search(kind, ref, title, body) values('item', ?, ?, ?)`, id, it.title, [it.topic, it.tags.join(' ').replace(/[_:]+/g, ' '), strip(html), treeText(it.tree), Object.entries(it.source).filter(([k]) => k !== 'clip' && k !== 'made').map(x => x[1]).join(' '), ...this.db.all('select note from marks where file_id in (select id from files where item_id=?)', id).map(m => m.note), ...files.map(f => f.name + ' ' + f.text)].join(' '))
   }
   list(f: { kind?: ItemKind | 'papers'; system?: string; specialty?: string; trashed?: boolean; sort?: 'modified' | 'title' } = {}): ItemSummary[] {
     const where = [f.trashed ? 'i.trashed>0' : 'i.trashed=0'], a: any[] = []
@@ -188,6 +189,11 @@ export class Library {
     if (!it.tags.includes('read') && !it.tags.includes('to-read')) this.db.run('update items set tags=? where id=?', tagText([...it.tags, 'to-read']), id)
   }
   moveFile(id: number, to: number) { this.db.run('update files set item_id=? where id=?', to, id); this.index(to) }
+  moveMarks(from: number, to: number, at: Pick<Mark, 'id' | 'page' | 'y' | 'rects'>[]) {
+    const pages = this.db.get('select pages p from files where id=?', to)?.p || 1
+    this.db.run('update marks set file_id=?, rects=?, page=min(page, ?) where file_id=?', to, '[]', pages, from)
+    for (const m of at) this.db.run('update marks set page=?, y=?, rects=? where id=? and file_id=?', m.page, m.y, JSON.stringify(m.rects), m.id, to)
+  }
   removeFile(id: number): string {
     const f = this.db.get('select * from files where id=?', id)
     if (!f) return ''

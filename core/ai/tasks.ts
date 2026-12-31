@@ -92,7 +92,9 @@ export class Tasks {
     return n
   }
   async enrich(id: number, inner = ''): Promise<{ offline: boolean }> {
-    const lib = this.core().library, it = lib.get(id), head = (it.files.length ? this.core().db.get('select substr(text,1,9000) t from files where item_id=? order by id desc limit 1', id)!.t : '') as string
+    const lib = this.core().library, it = lib.get(id)
+    if (it.source.study === 'web') { lib.learned(id, { source: {}, ...suggest(strip(it.sections.find(s => s.key === 'fulltext')?.html ?? '').slice(0, 6000), it.title) }); return { offline: false } }
+    const head = (it.files.length ? this.core().db.get('select substr(text,1,9000) t from files where item_id=? order by id desc limit 1', id)!.t : '') as string
     const doi = it.source.doi || doiOf(head.slice(0, 8000))
     let p: Paper | null = null, offline = false
     try { p = it.source.pmid ? await this.pubmed.paper(it.source.pmid) : doi ? await this.pubmed.byDoi(doi) : null } catch (e) { offline = /reached|answering/.test((e as Error).message) }
@@ -123,7 +125,7 @@ export class Tasks {
     const it = this.core().library.get(itemId)
     const walk = (t: typeof it.tree, path: string[] = []): string[] => t.flatMap(n => [[...path, n.text].filter(Boolean).join(' > '), ...walk(n.children, [...path, n.text])])
     const made = new Set(it.fills.filter(f => f.state === 'filled').map(f => f.key))
-    const out = it.sections.filter(s => !made.has(s.key)).map(s => ({ where: it.sections.length > 1 ? s.label : '', text: strip(s.html) }))
+    const out = it.sections.filter(s => !made.has(s.key) && !(s.key === 'fulltext' && it.source.study === 'web' && it.files.length)).map(s => ({ where: it.sections.length > 1 ? s.label : '', text: strip(s.html) }))
     if (it.tree.length) out.unshift({ where: 'Schema', text: walk(it.tree).join('. ') })
     for (const p of this.pdf(it.files)) out.push({ where: `page ${p.page}`, text: p.text })
     return out.filter(p => p.text.trim())

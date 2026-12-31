@@ -1,6 +1,6 @@
 import type { ItemKind } from './types.ts'
 
-export type Study = 'review' | 'case' | 'rct' | 'systematic' | 'meta' | 'other' | 'guideline'
+export type Study = 'review' | 'case' | 'rct' | 'systematic' | 'meta' | 'other' | 'guideline' | 'web'
 export const STUDIES: Record<Study, { name: string; plural: string }> = {
   review: { name: 'Review article', plural: 'Review articles' },
   case: { name: 'Case record or case series', plural: 'Case records and case series' },
@@ -9,12 +9,14 @@ export const STUDIES: Record<Study, { name: string; plural: string }> = {
   meta: { name: 'Meta-analysis', plural: 'Meta-analyses' },
   other: { name: 'Other research', plural: 'Other research' },
   guideline: { name: 'Guideline', plural: 'Guidelines' },
+  web: { name: 'Webpage or blog', plural: 'Webpages and blogs' },
 }
 export const GROUPS: { id: string; name: string; types: (Study | '')[] }[] = [
   { id: 'review', name: 'Review articles', types: ['review'] },
   { id: 'case', name: 'Case records and case series', types: ['case'] },
   { id: 'research', name: 'Research', types: ['rct', 'systematic', 'meta', 'other'] },
   { id: 'guideline', name: 'Guidelines', types: ['guideline'] },
+  { id: 'web', name: 'Webpages and blogs', types: ['web'] },
   { id: 'none', name: 'No type yet', types: [''] },
 ]
 

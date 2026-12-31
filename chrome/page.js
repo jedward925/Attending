@@ -15,13 +15,30 @@ export function look() {
   if (doi && (/(^|[.-])nejm[.-]/.test(location.hostname) || /\/doi\//.test(here))) links.splice(1, 0, `${location.origin}/doi/pdf/${doi}?download=true`, `${location.origin}/doi/pdf/${doi}`)
   const pdfs = [...new Set(links.filter(Boolean).map(h => { try { return new URL(h, location.href).href.replace('/doi/epdf/', '/doi/pdf/') } catch { return '' } }).filter(h => /^https?:/.test(h)))].slice(0, 4)
   return {
-    isPdf, pdfs, doi, pmid, url: location.origin + location.pathname + (/__cf_|\/doi\//.test(location.href) ? '' : location.search), blocked: /^(just a moment|attention required|access denied|verify(ing)? you are|are you a robot|403|404|error|page not found)/i.test(document.title) || !!document.querySelector('#challenge-form, #challenge-running, script[src*="/cdn-cgi/challenge-platform/"][src*="orchestrate"]'), known: !!(one('citation_title', 'dc.title') || doi || pmid),
+    isPdf, pdfs, doi, pmid, url: location.origin + location.pathname + (/__cf_|\/doi\//.test(location.href) ? '' : location.search), blocked: /^(just a moment|one moment, please|attention required|access denied|verify(ing)? you are|are you a robot|403|404|error|page not found)/i.test(document.title) || !!document.querySelector('#challenge-form, #challenge-running, script[src*="/cdn-cgi/challenge-platform/"][src*="orchestrate"]'), known: !!(one('citation_title') || doi || pmid) && !(/(^|\.)ncbi\.nlm\.nih\.gov$/.test(location.hostname) && here.startsWith('/books/')),
     title: one('citation_title', 'dc.title', 'og:title') || (isPdf ? '' : document.title),
     authors: (tags['citation_author'] ?? tags['dc.creator'] ?? []).slice(0, 60).join('; '),
     journal: one('citation_journal_abbrev', 'citation_journal_title', 'prism.publicationname'),
     year: one('citation_publication_date', 'citation_date', 'citation_online_date', 'dc.date', 'prism.publicationdate').match(/\d{4}/)?.[0] ?? '',
     abstract: (one('citation_abstract').replace(/<[^>]+>/g, ' ') || (isPdf ? '' : block?.innerText ?? '')).replace(/\s+/g, ' ').trim().slice(0, 12000),
   }
+}
+
+export function words() {
+  const doc = document.cloneNode(true), real = document.images, http = s => /^https?:/i.test(s ?? '')
+  ;[...doc.images].forEach((img, i) => {
+    const was = real[i], set = (img.getAttribute('srcset') || img.dataset.srcset || img.dataset.lazySrcset || '').split(/,\s+/).at(-1).trim().split(/\s+/)[0]
+    const src = [img.dataset.src, img.dataset.lazySrc, img.dataset.original, img.getAttribute('src'), was?.currentSrc, set].map(s => { try { return s && !s.startsWith('data:') ? new URL(s, document.baseURI).href : '' } catch { return '' } }).find(http) ?? (/^data:image\/(png|jpeg|gif|webp);base64,.{1500}/.test(was?.src ?? '') ? was.src : '')
+    if (!src || (was?.complete && was.naturalWidth > 0 && was.naturalWidth <= 2)) return img.remove()
+    img.src = src; img.removeAttribute('srcset')
+  })
+  doc.querySelectorAll('math').forEach(m => m.replaceWith(m.getAttribute('alttext') || (m.querySelector('annotation')?.textContent ?? m.textContent)))
+  doc.querySelectorAll('details').forEach(d => d.setAttribute('open', ''))
+  const r = new Readability(doc, { charThreshold: 200 }).parse()
+  if (!r?.content) return null
+  const tag = k => document.querySelector(`meta[property="${k}"], meta[name="${k}"]`)?.content ?? '', data = [...document.querySelectorAll('script[type="application/ld+json"]')].map(s => s.textContent).join(' ')
+  const years = [r.publishedTime, tag('article:modified_time'), tag('og:updated_time'), data.match(/"dateModified"\s*:\s*"([^"]+)"/)?.[1]].map(d => +(d?.match(/\b(?:19|20)\d\d\b/)?.[0] ?? 0)), year = Math.max(...years) || document.querySelector('time[datetime]')?.getAttribute('datetime').match(/\b(?:19|20)\d\d\b/)?.[0] || ''
+  return { html: r.content, size: r.textContent.replace(/\s+/g, ' ').trim().length, title: r.title || document.title, authors: r.byline || '', journal: r.siteName || location.hostname.replace(/^www\./, ''), year: String(year) }
 }
 
 export async function grab(url, most) {

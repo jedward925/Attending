@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { Core } from '../core/core.ts'
-import { renderCloze } from '../core/cloze.ts'
+import { emptyBlank, renderCloze, wayOut } from '../core/cloze.ts'
 import { DEFAULTS, outcomes } from '../core/schedule.ts'
 import { suggest } from '../core/taxonomy.ts'
 import { beside, homeOf } from '../core/screens.ts'
@@ -18,6 +18,12 @@ const add = (front: string, x: object = {}) => core.cards.saveNote({ type: 'basi
 const next = (s = {}) => core.cards.study(s)
 const answer = (r: Rating) => { const c = next().next!; core.cards.answer(c.card.id, r); return c.card.id }
 
+test('a blank can be made first and filled in, and an empty one is noticed', () => {
+  expect(wayOut('Give {{c1::', '}} now')).toBe(2); expect(wayOut('Give {{c1::insulin', '}} now')).toBe(2); expect(wayOut('{{c1::a ', '{{c2::b}} c}} d')).toBe(13)
+  expect(wayOut('Give {{c1::insulin}} ', 'now')).toBe(-1); expect(wayOut('Give ', '{{c1::insulin}}')).toBe(-1); expect(wayOut('{{c1::a', ' never closed')).toBe(-1)
+  for (const t of ['<p>{{c1::}}</p>', '{{c2:: &nbsp;}}', '{{c1::a}} {{c2::::hint}}', '{{c1::<strong></strong>}}']) expect(emptyBlank(t)).toBe(true)
+  for (const t of ['{{c1::a}}', '{{c1::a::hint}}', '{{c1::{{c2::b}}}}', 'none']) expect(emptyBlank(t)).toBe(false)
+})
 test('cloze: nesting, hints, inactive text', () => {
   const t = 'A {{c1::b {{c2::c::hint}}}} d'
   expect(renderCloze(t, 1, false)).toBe('A <span class="cloze">[...]</span> d')

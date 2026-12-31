@@ -122,6 +122,11 @@ export class Core {
     settle: (id: number) => this.settle(id),
     setFileText: (id: number, text: string, pages: number) => this.library.setFileText(id, text, pages),
     keepsPdf: (id: number, fileId: number) => { const it = this.library.get(id), f = it.files.find(f => f.id === fileId), text = this.db.get('select text from files where id=?', fileId)?.text as string ?? ''; if (!f || sameArticle(it.title, it.source.doi ?? '', text)) return true; this.sweep([this.library.removeFile(fileId)]); if (it.source.abs) this.library.addPart(id, { key: 'abstract', label: 'Abstract', html: abstractHtml(it.source.abs) }); return false },
+    swapFile: (from: number, to: number, at: Parameters<Library['moveMarks']>[2]) => {
+      const a = this.db.get('select item_id i from files where id=?', from), b = this.db.get('select item_id i from files where id=?', to)
+      if (from === to || !a || a.i !== b?.i) throw new Error('That file is missing.')
+      this.sweep(this.db.tx(() => { this.library.moveMarks(from, to, at); return [this.library.removeFile(from)] }))
+    },
     removeFile: (id: number) => this.sweep([this.library.removeFile(id)]),
     marks: (itemId: number) => this.library.marks(itemId),
     addMark: (m: Parameters<Library['addMark']>[0]) => this.library.addMark(m),

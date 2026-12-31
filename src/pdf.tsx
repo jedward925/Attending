@@ -31,6 +31,39 @@ function light(layer: HTMLElement, quote: string): HTMLElement | null {
   spans.forEach((s, i) => s.classList.toggle('lit', hit.has(i)))
   return hit.size ? spans[Math.min(...hit)] : null
 }
+const pen = document.createElement('canvas').getContext('2d')!
+export async function placeMarks(stored: string, marks: Mark[]): Promise<Pick<Mark, 'id' | 'page' | 'y' | 'rects'>[]> {
+  if (!marks.some(m => m.quote)) return []
+  const task = open(stored)
+  try {
+    const doc = await task.promise, spots: { page: number; item: number; k: number }[] = [], items: { str: string; x: number; y: number; w: number; h: number }[] = []
+    let all = ''
+    for (let p = 1; p <= doc.numPages; p++) {
+      const page = await doc.getPage(p), v = page.getViewport({ scale: 1 })
+      for (const i of (await page.getTextContent()).items) {
+        if (!('str' in i) || !i.str.trim()) continue
+        const h = Math.hypot(i.transform[2], i.transform[3])
+        items.push({ str: i.str, x: i.transform[4] / v.width, y: (v.height - i.transform[5] - h * 0.9) / v.height, w: i.width / v.width, h: h * 1.18 / v.height })
+        for (let k = 0; k < i.str.length; k++) { const n = norm(i.str[k]); all += n; for (let j = 0; j < n.length; j++) spots.push({ page: p, item: items.length - 1, k }) }
+      }
+    }
+    return marks.flatMap(m => {
+      const q = norm(m.quote), far = (at: number) => Math.abs(spots[at].page + items[spots[at].item].y - m.page - (m.rects[0]?.y ?? m.y)), found: number[] = []
+      for (let at = q ? all.indexOf(q) : -1; at >= 0; at = all.indexOf(q, at + 1)) found.push(at)
+      if (!found.length) return []
+      const at = found.reduce((a, b) => far(b) < far(a) ? b : a), page = spots[at].page, rects: Mark['rects'] = []
+      const hit = spots.slice(at, at + q.length).filter(s => s.page === page)
+      for (const n of new Set(hit.map(s => s.item))) {
+        const i = items[n], ks = hit.filter(s => s.item === n).map(s => s.k), from = Math.min(...ks), to = Math.max(...ks) + 1
+        pen.font = '40px Georgia, serif'
+        const full = pen.measureText(i.str).width || 1, l = i.x + i.w * pen.measureText(i.str.slice(0, from)).width / full, r = i.x + i.w * pen.measureText(i.str.slice(0, to)).width / full, on = rects.at(-1)
+        if (on && Math.abs(on.y - i.y) < i.h * 0.5 && l - on.x - on.w < i.h * 1.2 && l > on.x) on.w = r - on.x
+        else rects.push({ x: l, y: i.y, w: r - l, h: i.h })
+      }
+      return [{ id: m.id, page, y: rects[0].y, rects }]
+    })
+  } finally { task.destroy() }
+}
 function bring(el: HTMLElement | null | undefined, middle: boolean) { const box = el?.closest<HTMLElement>('.pages'); if (el && box) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - (middle ? box.clientHeight / 2 : 8) }
 export interface Spot { page: number; quote: string }
 const memory = { color: 'yellow' as MarkColor }, GUTTER = 268, ROOM = 860

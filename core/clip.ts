@@ -1,12 +1,15 @@
 import type { Core } from './core.ts'
 import type { Source } from './types.ts'
 import { studyOf } from './studies.ts'
-import { suggest } from './taxonomy.ts'
+import { suggest, WEB_PARTS } from './taxonomy.ts'
 import { stemmed } from './ai/text.ts'
 import { lacksPaper } from './where.ts'
+import { samePage, tidy } from './page.ts'
+import { kindOf } from './taxonomy.ts'
+import { strip } from './util.ts'
 
-export interface Clip { title: string; doi: string; pmid: string; url: string; authors: string; journal: string; year: string; abstract: string }
-export interface Clipped { status: 'saved' | 'added' | 'have'; id: number; title: string; lacks?: boolean }
+export interface Clip { title: string; doi: string; pmid: string; url: string; authors: string; journal: string; year: string; abstract: string; html?: string }
+export interface Clipped { status: 'saved' | 'added' | 'have'; id: number; title: string; lacks?: boolean; web?: boolean }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 export const abstractHtml = (s: string) => `<p>${esc(s)}</p>`
@@ -15,10 +18,11 @@ export const doiOf = (s: string) => s.match(/\b10\.\d{4,9}\/[^\s"<>]+[^\s"<>.,;)
 const author = (a: string) => { const [last, first] = a.includes(',') ? a.split(/,\s*/) : [a.split(' ').at(-1)!, a.split(' ').slice(0, -1).join(' ')]; return `${last} ${(first ?? '').split(/[\s.-]+/).map(w => w[0] ?? '').join('').toUpperCase()}`.trim() }
 
 export function clean(m: Record<string, unknown>): Clip {
-  const url = line(m.url, 2000)
+  const url = line(m.url, 2000), html = typeof m.html === 'string' ? tidy(m.html.length > 8e6 ? m.html.replace(/data:image\/[^"']*/g, '').slice(0, 8e6) : m.html) : ''
   return {
+    ...(html ? { html } : {}),
     title: line(m.title, 400).replace(/\s*\|[^|]*$/, '').replace(/\.$/, ''), doi: doiOf(line(m.doi, 200)), pmid: /^\d{1,9}$/.test(line(m.pmid, 12)) ? line(m.pmid, 12) : '', url: /^https?:\/\//i.test(url) ? url : '',
-    authors: line(m.authors, 6000).split(/;\s*/).filter(Boolean).map(author).join(', '), journal: line(m.journal, 120), year: /^\d{4}$/.test(line(m.year, 9)) ? line(m.year, 9) : '', abstract: line(m.abstract, 12000),
+    authors: html ? line(m.authors, 160).replace(/^by:?\s+/i, '') : line(m.authors, 6000).split(/;\s*/).filter(Boolean).map(author).join(', '), journal: line(m.journal, 120), year: /^\d{4}$/.test(line(m.year, 9)) ? line(m.year, 9) : '', abstract: line(m.abstract, 12000),
   }
 }
 
@@ -29,7 +33,18 @@ export function find(core: Core, m: Pick<Clip, 'doi' | 'pmid' | 'title'>, not = 
   return (all.find(r => (doi && r.source.doi?.toLowerCase() === doi) || (m.pmid && r.source.pmid === m.pmid)) ?? all.find(r => title.length > 24 && r.title === title && !(doi && r.source.doi) && !(m.pmid && r.source.pmid)))?.id ?? 0
 }
 
+function clipPage(core: Core, m: Clip, html: string): Clipped {
+  return core.db.tx(() => {
+    const at = samePage(m.url), old = m.url && core.db.all(`select id, title, source from items where trashed=0 and kind='article' and json_extract(source, '$.study')='web'`).find(r => samePage(JSON.parse(r.source).url ?? '') === at)
+    if (old) return { status: 'have', id: old.id, title: old.title, web: true }
+    const g = suggest(strip(html).slice(0, 6000), m.title), source = Object.fromEntries(Object.entries({ journal: m.journal, authors: m.authors, year: m.year, url: m.url, study: 'web' }).filter(x => x[1])) as Source
+    const id = core.library.create('article', { title: m.title, tags: ['to-read'], systems: g.systems, specialty: g.specialty, source, sections: [...kindOf('article').sections().filter(s => WEB_PARTS.includes(s.key)), { key: 'fulltext', label: 'Page text', html }] })
+    core.library.mark(id, m.title || '-')
+    return { status: 'saved', id, title: m.title, web: true }
+  })
+}
 export function clip(core: Core, m: Clip, pdf?: Uint8Array): Clipped {
+  if (m.html && !pdf) return clipPage(core, m, m.html)
   return core.db.tx(() => {
     const name = (m.title.replace(/[^\p{L}\p{N} ,()-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) || 'Article') + '.pdf', have = find(core, m)
     if (have) {

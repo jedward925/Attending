@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Save to Attending",
-  "version": "1.0.2",
-  "description": "Saves the article you are reading to your Attending library, on this Mac only.",
+  "version": "1.1.0",
+  "description": "Saves the article or webpage you are reading to your Attending library, on this Mac only.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxbli9AjM3P5QeJuwAx+OZQGKZCu6MlZKOmPOnxtrt5zzCpc8TEwDXuNwCOOPZLoW89xVzbeqSHag4gZPVP+blKVxKY3RV/2zY0odPV7TOvyDaongAnJsyGkuzM2BSdTvz5Z5UKMaOnkcia8pVxu0u6Zf9jBwVAzSOSfMegNd7EAmd7baH76Q2tRwj0hbdNsu4WNLwaQxY0Z3oQCgiqFTaL4q6QSczAZ8WdPg+vOL2wBrdaedb2WwsUS3BKXupCWctOhGtIRHYSu/VDsxj2YXUm0UD8Xgv5A54Tqfc0mvl+XZSBGx7yuQr5JDNPXer6gd41g4wyMdKNe7j0TQ1um3FQIDAQAB",
   "minimum_chrome_version": "120",
   "icons": { "16": "icon16.png", "32": "icon32.png", "48": "icon48.png", "128": "icon128.png" },

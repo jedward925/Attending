@@ -20,6 +20,8 @@ import { Guidance } from './guidance.tsx'
 import { MarkList } from './marks.tsx'
 import { lacksPaper } from '../core/where.ts'
 import { Attached, Missing } from './missing.tsx'
+import { PageState } from './webpage.tsx'
+import { STUDIES } from '../core/studies.ts'
 
 export async function addPdf(itemId: number, f: File) {
   const id = await attempt(async () => api.attach(itemId, f.name, new Uint8Array(await f.arrayBuffer())))
@@ -88,6 +90,7 @@ export function ItemPage({ id, q, onCard, settings, change }: { id: number; q: U
   const auto = async () => { const r = await api.suggest([it.topic, ...it.sections.map(s => strip(s.html))].join(' '), it.title); if (!r.systems.length && !r.specialty) return toast('There is not enough text to suggest from yet.'); edit({ systems: r.systems.length ? r.systems : it.systems, specialty: r.specialty || it.specialty }) }
   const trash = async () => { if (popped) native.readerClose(); await flush(); await attempt(api.trashItem(id, true)); refresh(); go('library'); toast('Moved to trash', { label: 'Undo', run: async () => { await attempt(api.trashItem(id, false)); refresh(); go('item/' + id) } }) }
   const attach = async (f?: File) => { if (!f) return; const had = lacks; if (had) await flush(); const r = await addPdf(id, f); if (r && !it.title && r.title) edit({ title: r.title }); reload(); if (had) { refresh(); if (r?.text.trim() && free && !fillingAll.get().job) startFill(id) } }
+  const web = it.source.study === 'web' && it.sections.some(s => s.key === 'fulltext')
   const reading = reads, lacks = lacksPaper(it, loaded.files.length), busyFill = fills.jobs[id], auto1 = loaded.fills.filter(f => f.state === 'filled'), found = near ?? []
   const covered = (key: string) => it.kind === 'case' && it.tags.includes('to-read') && !shown && ANSWERS.includes(key) && auto1.some(f => f.key === key)
   const refill = async () => { await flush(); await attempt(api.clearFill(id, true)); startFill(id) }
@@ -95,7 +98,7 @@ export function ItemPage({ id, q, onCard, settings, change }: { id: number; q: U
   const recap = it.tags.includes('read') ? loaded.fills.find(f => f.key === 'recap')?.lines ?? [] : []
   const finish = async () => { edit({ tags: swapTag(it.tags, 'to-read', 'read') }); filling.set({ tried: filling.get().tried.filter(x => x !== id) }); await flush(); refresh() }
   const askFill = () => free ? refill() : setSure(true)
-  const s0 = loaded.source, cited = [s0.authors && s0.authors.split(', ')[0] + (s0.authors.includes(',') ? ' and others' : ''), s0.journal, s0.year].filter(Boolean).join(', ')
+  const s0 = loaded.source, cited = [web ? s0.authors : s0.authors && s0.authors.split(', ')[0] + (s0.authors.includes(',') ? ' and others' : ''), s0.journal, s0.year].filter(Boolean).join(', ')
   const text = !file && reading && !!wordsOf(it.sections), readable = !!file || text, paired = desk && reading && readable && mate !== 0, pane = !popped && (!!file || (desk && text)), only = desk && pane && layout !== 'both' ? layout : ''
   const parts = [...(reading && (desk || popped) && !it.sections.some(s => s.key === 'notes') ? [{ key: 'notes', label: 'Notes', html: '' }] : []), ...it.sections].filter(s => file || !text || !(desk || popped) || (s.key !== 'fulltext' && s.key !== 'abstract')).sort((a, b) => desk ? +(b.key === 'notes') - +(a.key === 'notes') : 0)
   const empty = (key: string) => lacks && every !== id && kindOf(it.kind).sections().some(s => s.key === key) && [loaded, it].every(x => !x.sections.some(s => s.key === key && (strip(s.html).trim() || /<(img|table)/.test(s.html)))), hidden = parts.filter(s => empty(s.key)).length
@@ -130,11 +133,11 @@ export function ItemPage({ id, q, onCard, settings, change }: { id: number; q: U
         {popped && !desk && <div className="notice row wrap"><span className="grow">The article is open in its own window.</span>{backBtn}</div>}
         {it.trashed && <p className="notice">This entry is in the trash. <button onClick={async () => { await attempt(api.trashItem(id, false)); reload() }}>Restore</button></p>}
         {it.kind === 'review' && <ReviewState id={id} flush={flush} reload={reload} />}
-        <div className="kindline"><KindIcon kind={it.kind} size={15} />{kindOf(it.kind).name}{reading && !lacks && (file || it.sections.some(s => s.key === 'fulltext' && s.html)) && <Attached pdf={!!file} />}</div>
+        <div className="kindline"><KindIcon kind={it.kind} size={15} />{web ? STUDIES.web.name : kindOf(it.kind).name}{reading && !lacks && (file || it.sections.some(s => s.key === 'fulltext' && s.html)) && <Attached pdf={!!file} />}</div>
         <Title it={it} edit={edit} />
         <div className="meta"><Systems value={it.systems} onChange={systems => edit({ systems })} /><Specialty value={it.specialty} onChange={specialty => edit({ specialty })} />{reading && <StudyPick value={it.source.study ?? loaded.study} onChange={study => edit({ source: { ...it.source, study } })} />}
           <button className="chip" onClick={auto} title="Fill in organ system and specialty from the text"><Wand2 size={13} />Suggest</button><Tags value={it.tags} onChange={tags => edit({ tags })} /></div>
-        {(it.kind === 'article' || (it.kind === 'case' && Object.keys(it.source).some(k => k !== 'notion' && k !== 'study'))) && <details className="cite" open={!cited}><summary>{cited || 'Where it was published'}</summary><div className="source">{SOURCE.map(([k, n]) => <label key={k}>{n}<input value={it.source[k] ?? ''} onChange={e => edit({ source: { ...it.source, [k]: e.target.value } })} /></label>)}</div></details>}
+        {(it.kind === 'article' || (it.kind === 'case' && Object.keys(it.source).some(k => k !== 'notion' && k !== 'study'))) && <details className="cite" open={!cited}><summary>{cited || 'Where it was published'}</summary><div className="source">{SOURCE.filter(([k]) => !web || (k !== 'doi' && k !== 'pmid')).map(([k, n]) => <label key={k}>{web && k === 'journal' ? 'Website' : n}<input value={it.source[k] ?? ''} onChange={e => edit({ source: { ...it.source, [k]: e.target.value } })} /></label>)}</div></details>}
         {lacks && !it.trashed && <Missing it={it} onAdd={() => input.current?.click()} />}
         {it.kind === 'article' && loaded.title && <Guidance title={loaded.title} pmid={s0.pmid} year={s0.year} />}
         {recap.length > 0 && <section className="recap" aria-label="In short"><div className="row apart"><h2>In short</h2><button className="icon" aria-label="Remove this summary" title="Remove this summary" onClick={async () => { await attempt(api.dropRecap(id)); refresh() }}><X size={15} /></button></div><Recap id={id} lines={recap} file={!!file} /></section>}
@@ -145,8 +148,9 @@ export function ItemPage({ id, q, onCard, settings, change }: { id: number; q: U
         {reading && !lacks && !busyFill && !auto1.length && !loaded.waiting && loaded.fills.some(f => f.state === 'none' && f.key !== 'recap') && model?.ready && <div className="notice row wrap"><span className="grow">Some sections are empty.</span><button onClick={askFill}><Sparkles size={15} />Fill in from {source}</button></div>}
         {fill && !file && <blockquote className="quote">{fill.quote}</blockquote>}
         {reading && (file || desk || popped) && found.length > 0 && <div className="mine"><h3>Your notes on this</h3><div className="chips">{found.map(m => <button key={m.id} className={'chip' + (peek === m.id ? ' on' : '')} aria-pressed={peek === m.id} title={because(m)} onClick={() => pickNote(m.id)}><KindIcon kind={m.kind} size={14} />{m.title}</button>)}</div></div>}
+        <PageState it={it} files={loaded.files} flush={flush} onMade={(n, old) => { setFileId(n); if (popped && out.file === old) tellOther({ kind: 'show', item: id, file: n }) }} />
         {it.kind === 'schema' && <Branches it={it} edit={edit} />}
-        {parts.filter(s => !empty(s.key)).map(s => covered(s.key) ? s.key === it.sections.find(x => covered(x.key))!.key && <div className="cover" key="cover"><p>The differential, diagnosis and teaching points are filled in. They stay hidden while this case is on your reading list.</p><button onClick={() => setShown(true)}>Show them</button></div> : <section key={id + s.key} className={'part' + (s.key === 'notes' && reading ? ' mynotes' : '')}>{parts.length > 1 && <h2>{s.label}{auto1.some(f => f.key === s.key) && <small>From {source}</small>}</h2>}<RichText html={s.html} label={s.label} placeholder={s.key === 'notes' && reading ? 'Type your notes here' : parts.length > 1 ? '' : 'Start writing'} onChange={html => edit({ parts: { [s.key]: html } })} /></section>)}
+        {parts.filter(s => !empty(s.key)).map(s => covered(s.key) ? s.key === it.sections.find(x => covered(x.key))!.key && <div className="cover" key="cover"><p>The differential, diagnosis and teaching points are filled in. They stay hidden while this case is on your reading list.</p><button onClick={() => setShown(true)}>Show them</button></div> : <section key={id + s.key} className={'part' + (s.key === 'notes' && reading ? ' mynotes' : '')}>{parts.length > 1 && <h2>{s.label}{auto1.some(f => f.key === s.key) && <small>From {source}</small>}{web && s.key === 'fulltext' && <small>You can edit this</small>}</h2>}<RichText html={s.html} label={s.label} placeholder={s.key === 'notes' && reading ? 'Type your notes here' : parts.length > 1 ? '' : 'Start writing'} onChange={html => edit({ parts: { [s.key]: html } })} /></section>)}
         {hidden > 0 && <p className="quiet small">{plural(hidden, 'empty section')} hidden until the article is attached. <button className="plain" onClick={() => setEvery(id)}>Show {hidden === 1 ? 'it' : 'them'}</button></p>}
         <MarkList marks={marks ?? []} files={loaded.files} onJump={m => { if (popped) return tellOther({ kind: 'show', item: id, file: m.fileId, mark: m.id }); if (only === 'note') setLayout('both'); setFileId(m.fileId); setPeek(0); setJump({ id: m.id }) }} onCard={m => cardOf(m)} onAll={cardsFrom} />
         <footer className="related">

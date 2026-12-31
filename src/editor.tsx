@@ -10,6 +10,7 @@ import { Bold, ChevronRight, Heading, Highlighter, ImageIcon, Italic, Link2, Lis
 import { api, attempt } from './api.ts'
 import { clean, Dialog, KindIcon } from './ui.tsx'
 import type { ItemKind } from '../core/types.ts'
+import { wayOut } from '../core/cloze.ts'
 
 const INKS = ['red', 'pink', 'orange'] as const
 const Ink = Mark.create({
@@ -24,11 +25,18 @@ export async function storeImage(f: File) { return attempt(async () => api.saveI
 async function insertImages(ed: Editor, files: File[]) { for (const f of files) { const src = await storeImage(f); if (src) ed.chain().focus().setImage({ src }).run() } }
 const images = (l?: FileList | null) => [...(l ?? [])].filter(f => f.type.startsWith('image/'))
 
+export function leaveBlank(ed: Editor) {
+  const { $from, empty } = ed.state.selection
+  if (!empty) return false
+  const all = $from.parent.textBetween(0, $from.parent.content.size, undefined, '\ufffc'), out = wayOut(all.slice(0, $from.parentOffset), all.slice($from.parentOffset))
+  return out >= 0 && ed.chain().focus().setTextSelection($from.pos + out).run()
+}
 export function hide(ed: Editor, same = false) {
   const { from, to, empty } = ed.state.selection
-  if (empty) return false
+  if (leaveBlank(ed)) return true
   const used = [...ed.state.doc.textBetween(0, ed.state.doc.content.size, ' ').matchAll(/\{\{c(\d+)::/g)].map(m => +m[1])
   const n = used.length ? Math.max(...used) + (same ? 0 : 1) : 1
+  if (empty) return ed.chain().focus().command(({ tr }) => { tr.insertText(`{{c${n}::}}`, from); return true }).setTextSelection(from + `{{c${n}::`.length).run()
   return ed.chain().focus().command(({ tr }) => { tr.insertText('}}', to).insertText(`{{c${n}::`, from); return true }).run()
 }
 
@@ -51,7 +59,7 @@ export function RichText({ html, onChange, placeholder, label, cloze, autoFocus,
   useEffect(() => { if (ed && html !== last.current) { last.current = html; ed.commands.setContent(clean(html), { emitUpdate: false }) } }, [html, ed])
   if (!ed) return null
   return (
-    <div className="rich" onKeyDown={e => { if (cloze && e.metaKey && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); hide(ed, e.altKey) } }}>
+    <div className="rich" onKeyDown={e => { if (cloze && e.metaKey && e.shiftKey && e.code === 'KeyC') { e.preventDefault(); hide(ed, e.altKey) } else if (cloze && e.key === 'Tab' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && (e.target as HTMLElement).isContentEditable && leaveBlank(ed)) e.preventDefault() }}>
       <Bar ed={ed} cloze={cloze} onLink={() => setLinking(true)} />
       <EditorContent editor={ed} />
       {linking && <LinkPicker onClose={() => setLinking(false)} onPick={(href, title) => { setLinking(false); const c = ed.chain().focus(); if (ed.state.selection.empty) c.insertContent({ type: 'text', text: title, marks: [{ type: 'link', attrs: { href } }] }).run(); else c.setLink({ href }).run() }} />}
@@ -66,7 +74,7 @@ function Bar({ ed, cloze, onLink }: { ed: Editor; cloze?: boolean; onLink: () =>
   const c = () => ed.chain().focus()
   return (
     <div className="bar" role="toolbar" aria-label="Formatting">
-      {cloze && <button type="button" className="tool text" title="Hide the selected text (⌘⇧C)" disabled={!s.sel} onMouseDown={e => e.preventDefault()} onClick={() => hide(ed)}><EyeOff size={15} />Hide</button>}
+      {cloze && <button type="button" className="tool text" title={s.sel ? 'Hide the selected text (⌘⇧C)' : 'Add a blank and type what goes in it (⌘⇧C). Press Tab to step out.'} onMouseDown={e => e.preventDefault()} onClick={() => hide(ed)}><EyeOff size={15} />{s.sel ? 'Hide' : 'Add blank'}</button>}
       <B on={s.b} label="Bold" run={() => c().toggleBold().run()}><Bold size={15} /></B>
       <B on={s.i} label="Italic" run={() => c().toggleItalic().run()}><Italic size={15} /></B>
       <B on={s.u} label="Underline" run={() => c().toggleUnderline().run()}><Underline size={15} /></B>

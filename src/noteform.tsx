@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ImageIcon, Trash2 } from 'lucide-react'
 import type { NoteType } from '../core/types.ts'
-import { clozeNumbers } from '../core/cloze.ts'
+import { clozeNumbers, emptyBlank } from '../core/cloze.ts'
 import { api, attempt, refresh, toast, undoLast, useData } from './api.ts'
 import { Dialog, Seg, Specialty, Systems, Tags } from './ui.tsx'
 import { RichText, storeImage } from './editor.tsx'
@@ -34,6 +34,7 @@ export function NoteForm({ draft, onClose }: { draft: NoteDraft; onClose: () => 
   const keep: Record<NoteType, string[]> = { cloze: ['text', 'extra'], basic: ['front', 'back', 'extra'], reversed: ['front', 'back', 'extra'], occlusion: ['image', 'shapes', 'mode', 'header', 'extra'] }
   const save = async (again: boolean) => {
     if (busy) return
+    if (type === 'cloze' && emptyBlank(fields.text ?? '')) return void attempt(Promise.reject(new Error('One of the blanks is empty. Type its answer inside it, or delete it.')))
     setBusy(true)
     const r = await attempt(api.saveNote({ id: draft.id, type, fields: Object.fromEntries(keep[type].map(k => [k, fields[k] ?? ''])), tags, systems, specialty, deckId: deck, itemId: draft.itemId, quote: draft.quote }))
     setBusy(false)
@@ -61,7 +62,7 @@ export function NoteForm({ draft, onClose }: { draft: NoteDraft; onClose: () => 
         </div>
         {draft.quote && <blockquote className="quote">{draft.quote}</blockquote>}
         {preview ? <div className="previews">{ords.map(o => <div key={o}><CardFace note={{ type, fields }} ord={o} answer={false} /><CardFace note={{ type, fields }} ord={o} answer /></div>)}</div> : <>
-          {type === 'cloze' && <>{field('text', 'Text', 'Write a fact, select the key part, then press Hide', { cloze: true, focus: true })}{field('extra', 'More on the back', 'Optional explanation')}</>}
+          {type === 'cloze' && <>{field('text', 'Text', 'Press Add blank and type the hidden part, or select words you wrote and press Hide', { cloze: true, focus: true })}{field('extra', 'More on the back', 'Optional explanation')}</>}
           {(type === 'basic' || type === 'reversed') && <>{field('front', 'Front', 'The question', { focus: true })}{field('back', 'Back', 'The answer')}{field('extra', 'More on the back', 'Optional explanation')}</>}
           {type === 'occlusion' && <><OcclusionEditor image={fields.image ?? ''} shapes={boxes(fields.shapes)} mode={fields.mode ?? 'all'} onImage={v => { dirty.current = true; setFields(f => ({ ...f, image: v, shapes: '[]' })) }} onShapes={b => set('shapes')(JSON.stringify(b))} onMode={set('mode')} />{field('header', 'Question', 'Optional, for example: name this structure')}{field('extra', 'More on the back', 'Optional explanation')}</>}
         </>}
